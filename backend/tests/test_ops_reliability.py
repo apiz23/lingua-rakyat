@@ -85,3 +85,39 @@ def test_retry_does_not_overwrite_concurrent_claim(monkeypatch):
         service.retry_job(db, ACTOR, 'job-1')
     assert db.tables[service.JOBS_TABLE][0]['status'] == 'running'
     assert db.tables[service.JOBS_TABLE][0]['worker_id'] == 'new-worker'
+
+
+def test_lease_heartbeat_renews_during_long_work():
+    import time
+    db = base_db()
+    initial_lease = (NOW + timedelta(minutes=30)).isoformat()
+    seed_job(db, status='running', worker_id='w', attempts=1, lease_expires_at=initial_lease)
+    job = dict(db.tables[service.JOBS_TABLE][0])
+    beats = []
+    original_renew = service._renew_lease
+
+    def spy_renew(client, target_job, **kwargs):
+        original_renew(client, target_job, **kwargs)
+        beats.append(target_job['lease_expires_at'])
+
+    service._renew_lease = spy_renew
+    try:
+        with service._lease_heartbeat(db, job, interval_seconds=0.02):
+            time.sleep(0.08)
+            service._ensure_lease_held(db, job)
+    finally:
+        service._renew_lease = original_renew
+
+    assert len(beats) >= 2
+
+
+def test_ensure_lease_held_stops_writes_when_lease_stolen():
+    db = base_db()
+    initial_lease = (NOW + timedelta(minutes=30)).isoformat()
+    seed_job(db, status='running', worker_id='w1', attempts=1, lease_expires_at=initial_lease)
+    job = dict(db.tables[service.JOBS_TABLE][0])
+    db.tables[service.JOBS_TABLE][0].update(worker_id='w2', attempts=2)
+
+    with service._lease_heartbeat(db, job, interval_seconds=0):
+        with pytest.raises(service.JobLeaseLost):
+            service._ensure_lease_held(db, job)

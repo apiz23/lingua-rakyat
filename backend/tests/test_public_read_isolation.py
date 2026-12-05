@@ -273,6 +273,8 @@ def test_telegram_webhook_callbacks_still_accept_authenticated_machine_requests(
     ("delete", "/api/eval/clear?upload_token=shared-value", None),
 ])
 def test_evaluation_writes_and_provider_operations_fail_closed(client, monkeypatch, method, path, payload):
+    from utils import authorization as authz
+
     calls = []
     monkeypatch.setattr(eval_router._evaluator, "record", lambda **_kw: calls.append("record"))
     monkeypatch.setattr(eval_router._evaluator, "clear", lambda: calls.append("clear"))
@@ -283,9 +285,22 @@ def test_evaluation_writes_and_provider_operations_fail_closed(client, monkeypat
         lambda **_kw: calls.append("supabase"),
     )
 
-    response = getattr(client, method)(path, json=payload) if payload is not None else getattr(client, method)(path)
+    anon = getattr(client, method)(path, json=payload) if payload is not None else getattr(client, method)(path)
+    assert anon.status_code == 401
 
-    assert response.status_code == 503
+    client.app.dependency_overrides[authz.get_actor] = lambda: authz.Actor(
+        authz.ActorKind.CITIZEN, "user_docmgr", "docmgr@example.com"
+    )
+    monkeypatch.setattr(authz, "resolve_permissions", lambda _actor: frozenset({"admin.documents.read"}))
+    wrong_role = getattr(client, method)(path, json=payload) if payload is not None else getattr(client, method)(path)
+    assert wrong_role.status_code == 403
+
+    def _unavailable(_actor):
+        raise authz.RoleSourceUnavailable("missing")
+
+    monkeypatch.setattr(authz, "resolve_permissions", _unavailable)
+    unavailable = getattr(client, method)(path, json=payload) if payload is not None else getattr(client, method)(path)
+    assert unavailable.status_code == 503
     assert calls == []
 
 
@@ -295,20 +310,28 @@ def test_evaluation_writes_and_provider_operations_fail_closed(client, monkeypat
     "/api/eval/data-quality",
     "/api/eval/simplify-demo",
 ])
-def test_internal_evaluation_reads_are_unavailable_without_researcher_authorization(
+def test_internal_evaluation_reads_require_researcher_authorization(
     client, monkeypatch, path
 ):
+    from utils import authorization as authz
+
     calls = []
-    monkeypatch.setattr(eval_router._evaluator, "report", lambda: calls.append("report"))
-    monkeypatch.setattr(eval_router, "rouge_n", lambda *_args, **_kwargs: calls.append("health"))
-    monkeypatch.setattr(eval_router, "simplify_jargon", lambda *_args, **_kwargs: calls.append("simplify"))
+    monkeypatch.setattr(eval_router._evaluator, "report", lambda: calls.append("report") or {"status": "ok"})
+    monkeypatch.setattr(eval_router, "rouge_n", lambda *_args, **_kwargs: calls.append("health") or {"f1": 1.0})
+    monkeypatch.setattr(eval_router, "simplify_jargon", lambda *_args, **_kwargs: calls.append("simplify") or "simple")
     monkeypatch.setattr(
         "utils.data_augmentation.generate_data_quality_report",
-        lambda *_args, **_kwargs: calls.append("quality"),
+        lambda *_args, **_kwargs: calls.append("quality") or {"score": 100},
     )
 
-    response = client.get(path)
-
-    assert response.status_code == 503
-    assert response.json()["detail"] == "Evaluation operations are temporarily unavailable."
+    anon = client.get(path)
+    assert anon.status_code == 401
     assert calls == []
+
+    client.app.dependency_overrides[authz.get_actor] = lambda: authz.Actor(
+        authz.ActorKind.CITIZEN, "user_researcher", "researcher@example.com"
+    )
+    monkeypatch.setattr(authz, "resolve_permissions", lambda _actor: frozenset({authz.EVALUATION_READ}))
+    allowed = client.get(path)
+    assert allowed.status_code == 200
+    assert len(calls) >= 1

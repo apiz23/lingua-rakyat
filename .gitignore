@@ -33,6 +33,9 @@ graphify-out/
 # Google Search Console exports
 page_index/
 
+# Downloaded reference documents
+/downloads/
+
 mobile/node_modules/
 mobile/expo/
 mobile/.env.next-e2e/

@@ -33,6 +33,8 @@ ROLE_PERMISSIONS: dict[str, frozenset[str]] = {
             "admin.status.read",
             "admin.ingestion.read",
             "admin.ingestion.write",
+            "evaluation.read",
+            "evaluation.record",
         }
     ),
     "document_manager": frozenset(
@@ -44,6 +46,8 @@ ROLE_PERMISSIONS: dict[str, frozenset[str]] = {
             "admin.status.read",
             "admin.ingestion.read",
             "admin.ingestion.write",
+            "evaluation.read",
+            "evaluation.record",
         }
     ),
     "reviewer": frozenset(
@@ -73,6 +77,12 @@ ROLE_PERMISSIONS: dict[str, frozenset[str]] = {
             "admin.audit.read",
             "admin.status.read",
             "admin.ingestion.read",
+        }
+    ),
+    "researcher": frozenset(
+        {
+            "evaluation.read",
+            "evaluation.record",
         }
     ),
 }

@@ -4,7 +4,9 @@ Review date: 2026-11-08. Local sample files only. No remote application records,
 
 ## Supported flow and production blockers
 
-The current ingestion UI supports official-source discovery, not a local PDF file picker. The legacy document upload handler calls `_require_admin_authorization()`, which unconditionally returns HTTP 503. Do not remove this guard to enable uploading. A usable direct-upload feature still requires a properly authorized ingestion implementation that creates private, pending revisions.
+The ingestion UI supports official-source discovery. For direct PDF upload, the admin API exposes `POST /api/v1/admin/documents/upload` behind the `admin.documents.write` permission. It stages a private draft before background indexing. Keep the legacy upload path disabled and exercise the admin path in staging before exposing an upload picker.
+
+On the designated staging Supabase project, run [the read-only publication preflight](../../supabase/verify_publication_staging.sql) after applying migrations. Inspect the reported storage policies and test direct access with the anonymous and authenticated clients. The preflight assumes the default `documents` bucket. Use a Clerk development instance and grant separate test accounts document-manager, reviewer and publisher roles so each step also has a wrong-role case. Confirm the same request is denied after revoking its grant.
 
 After legitimate test access is available:
 
@@ -55,4 +57,4 @@ Record original official URL, retrieval timestamp, publisher, effective date, re
 
 Merging this branch does not verify or install production configuration. Authenticated QA remains blocked by no test account/session, and the configured remote Supabase environment is not confirmed disposable. Production readiness still needs verified migrations/RPCs/grants, private storage/RLS, real role enforcement, end-to-end ingestion and public eligibility checks in a test environment, plus reconciliation of every remote document with its verification record. Legacy backfill is not approval/publication. OPS-01's lease, external fencing, discovery deduplication and parser-isolation limitations remain.
 
-Only this report was added. No executable source changed; regression tests were not rerun. Previous OPS-01 result was 578 passing tests, not live-production evidence. No commit, push, merge, deployment, migration or production mutation.
+The original November 8 review examined local sample files only. The staging preflight and role checks above still require a designated staging project.

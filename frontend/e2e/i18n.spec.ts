@@ -41,8 +41,17 @@ for (const locale of ["en", "ms"]) {
     page,
   }) => {
     await page.goto(`/${locale}/manage/documents`)
+    await expect(
+      page.getByRole("heading", {
+        name: locale === "ms" ? "Log masuk ke pentadbiran" : "Sign in to administration",
+      })
+    ).toBeVisible()
+    await page.getByRole("link", {
+      name: locale === "ms" ? "Teruskan untuk log masuk" : "Continue to sign in",
+    }).click()
     await expect(page).toHaveURL(
-      new RegExp(`/${locale}/sign-in\\?redirect_url=%2Fmanage%2Fdocuments`)
+      new RegExp(`/${locale}/sign-in\\?redirect_url=%2Fmanage%2Fdocuments`),
+      { timeout: 15_000 }
     )
     await expect(
       page.getByRole("heading", {

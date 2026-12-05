@@ -864,7 +864,7 @@ def verify_revision_index(
     if entry is None:
         return False
     count = entry.get("vector_count") if isinstance(entry, dict) else getattr(entry, "vector_count", 0)
-    if int(count or 0) < expected_chunks:
+    if int(count or 0) != expected_chunks:
         return False
     if sample_ids:
         try:

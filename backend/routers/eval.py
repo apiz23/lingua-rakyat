@@ -23,8 +23,15 @@ import logging
 import os
 from typing import Optional
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
+
+from utils.authorization import (
+    Actor,
+    EVALUATION_READ,
+    EVALUATION_RECORD,
+    require_permission,
+)
 
 from utils.evaluation import Evaluator, BUILT_IN_TEST_CASES, rouge_n, rouge_l, bleu_score, flesch_kincaid_grade, get_test_cases_for_document, detect_document_category
 from utils.data_augmentation import QueryAugmenter, generate_data_quality_report, simplify_jargon
@@ -33,12 +40,12 @@ from utils.rag_pipeline import answer_question, GROQ_MODEL_FAST, _get_augmenter,
 router = APIRouter()
 
 
-def _require_internal_authorization() -> None:
-    """Fail closed until a trusted server-side operator role is available."""
-    raise HTTPException(
-        status_code=503,
-        detail="Evaluation operations are temporarily unavailable.",
-    )
+def _require_eval_read():
+    return Depends(require_permission(EVALUATION_READ))
+
+
+def _require_eval_record():
+    return Depends(require_permission(EVALUATION_RECORD))
 logger = logging.getLogger("eval_router")
 
 
@@ -98,7 +105,7 @@ class TestSuiteRequest(BaseModel):
 
 
 @router.get("/report")
-async def get_eval_report():
+async def get_eval_report(_actor: Actor = _require_eval_read()):
     """
     Return the full aggregated evaluation report.
 
@@ -119,18 +126,16 @@ async def get_eval_report():
           ...
         }
     """
-    _require_internal_authorization()
+    return _evaluator.report()
 
 
 @router.post("/record")
-async def record_interaction(req: RecordRequest):
+async def record_interaction(req: RecordRequest, _actor: Actor = _require_eval_record()):
     """
     Record a Q&A interaction and compute its metrics.
 
     Call this after every /api/chat/ask response to build up the evaluation dataset.
     """
-    _ = req
-    _require_internal_authorization()
     metrics = _evaluator.record(
         question=req.question,
         answer=req.answer,
@@ -149,7 +154,7 @@ async def record_interaction(req: RecordRequest):
 
 
 @router.post("/run-test-suite")
-async def run_test_suite(req: TestSuiteRequest):
+async def run_test_suite(req: TestSuiteRequest, _actor: Actor = _require_eval_record()):
     """
     Run the built-in annotated test cases against a document in Pinecone.
 
@@ -165,7 +170,6 @@ async def run_test_suite(req: TestSuiteRequest):
         POST /api/eval/run-test-suite
         { "document_id": "abc-123-..." }
     """
-    _require_internal_authorization()
     if not req.document_id:
         raise HTTPException(status_code=400, detail="document_id is required")
 
@@ -286,10 +290,9 @@ async def run_test_suite(req: TestSuiteRequest):
 
 
 @router.delete("/clear")
-async def clear_eval_records(upload_token: str = ""):
+async def clear_eval_records(upload_token: str = "", _actor: Actor = _require_eval_record()):
     """Clear all evaluation records (useful for resetting between demo runs)."""
     _ = upload_token
-    _require_internal_authorization()
     if not upload_token or not _verify_eval_token(upload_token):
         raise HTTPException(status_code=401, detail="Valid upload token required.")
     _evaluator.clear()
@@ -307,9 +310,8 @@ def _verify_eval_token(token: str) -> bool:
 
 
 @router.get("/health")
-async def eval_health():
+async def eval_health(_actor: Actor = _require_eval_read()):
     """Quick check that the evaluation module is loaded and working."""
-    _require_internal_authorization()
 
     r1  = rouge_n("hello world", "hello world", 1)
     fk  = flesch_kincaid_grade("The cat sat on the mat. It is a nice day.")
@@ -335,7 +337,7 @@ def log_data_quality(metrics: dict) -> None:
 
 
 @router.get("/data-quality")
-async def get_data_quality():
+async def get_data_quality(_actor: Actor = _require_eval_read()):
     """
     Return aggregated data quality report for all ingested documents.
 
@@ -345,7 +347,6 @@ async def get_data_quality():
       - Empty page rate (indicator of scanned/image PDFs)
       - Overall data quality score (%)
     """
-    _require_internal_authorization()
     from utils.data_augmentation import generate_data_quality_report
     return generate_data_quality_report(_data_quality_log)
 
@@ -358,7 +359,7 @@ class AugmentRequest(BaseModel):
 
 
 @router.post("/augment-query")
-async def augment_query(req: AugmentRequest):
+async def augment_query(req: AugmentRequest, _actor: Actor = _require_eval_record()):
     """
     Demonstrate cross-lingual query augmentation.
 
@@ -372,8 +373,6 @@ async def augment_query(req: AugmentRequest):
         POST /api/eval/augment-query
         { "query": "What documents are required for a first-time passport application?", "source_lang": "en" }
     """
-    _ = req
-    _require_internal_authorization()
     augmenter = _get_augmenter()
     variants = augmenter.expand_query(
         query=req.query,
@@ -390,13 +389,12 @@ async def augment_query(req: AugmentRequest):
 
 
 @router.get("/simplify-demo")
-async def simplify_demo():
+async def simplify_demo(_actor: Actor = _require_eval_read()):
     """
     Demonstrate jargon simplification — replaces legal/bureaucratic terms
     with plain language equivalents. Shows judges the text simplification
     feature working without needing to call the full RAG pipeline.
     """
-    _require_internal_authorization()
     examples = [
         {
             "original": "Applicants must submit supporting documentation prior to approval.",
@@ -438,7 +436,7 @@ from fastapi.responses import StreamingResponse as _StreamingResponse
 
 
 @router.post("/run-test-suite-stream")
-async def run_test_suite_stream(req: TestSuiteRequest):
+async def run_test_suite_stream(req: TestSuiteRequest, _actor: Actor = _require_eval_record()):
     """
     SSE endpoint — streams each test case result as it completes.
 
@@ -450,7 +448,6 @@ async def run_test_suite_stream(req: TestSuiteRequest):
 
     Frontend connects with EventSource / fetch + ReadableStream.
     """
-    _require_internal_authorization()
     if not req.document_id:
         from fastapi import HTTPException
         raise HTTPException(status_code=400, detail="document_id is required")

@@ -743,11 +743,32 @@ def test_expired_worker_cannot_overwrite_newer_worker():
         worker_id="new-worker",
         lease_expires_at=(NOW + timedelta(minutes=20)).isoformat(),
     )
-    service._job_workers["job-1"] = "old-worker"
-    finished = service._finish_job(db, "job-1", {"stale": True})
+    old_claim = {**db.tables["ingestion_jobs"][0], "worker_id": "old-worker"}
+    finished = service._finish_job(db, old_claim, {"stale": True})
     assert finished is False
     assert db.tables["ingestion_jobs"][0]["status"] == "running"
     assert db.tables["ingestion_jobs"][0]["worker_id"] == "new-worker"
+
+
+def test_stale_claim_cannot_fetch_after_same_worker_reclaims(monkeypatch):
+    db = base_db()
+    seed_candidate(db)
+    seed_job(
+        db,
+        status="running",
+        attempts=2,
+        worker_id="worker-1",
+        lease_expires_at=(NOW + timedelta(minutes=20)).isoformat(),
+    )
+    current = db.tables[service.JOBS_TABLE][0]
+    old_claim = {**current, "attempts": 1}
+    monkeypatch.setattr(service, "_fetch_document", lambda *_: pytest.fail("stale claim fetched document"))
+
+    service.run_ingest(db, "job-1", claim=old_claim)
+
+    assert current["status"] == "running"
+    assert current["attempts"] == 2
+    assert db.tables["lr_documents"] == []
 
 
 def test_cancelled_job_does_not_index(monkeypatch):

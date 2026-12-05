@@ -62,9 +62,9 @@ Overrides take precedence over either mode: `GLOBAL_RATE_LIMIT`, `CHAT_RATE_LIMI
 
 The prior security/architecture audits identified the following; the items are **not declared fixed** by consolidation:
 
-1. **Publication policy integration:** the publication helper was reported as unused by runtime catalogue/PDF/retrieval paths. Confirm current call sites and enforce one eligibility policy end to end.
+1. **Publication policy integration:** catalogue and PDF routes and chat document authorization use `utils.eligibility`. Verify their behavior with current, superseded, private, expired and withdrawn revisions in staging.
 2. **Database and storage posture:** deployed Supabase grants, RLS and bucket access were not inspected. Complete live inventory and role-based negative tests before public rollout.
-3. **Admin/research authority:** no approved trusted grant source was recorded; document mutations and evaluation are intentionally unavailable in local source pending authorization design.
+3. **Admin/research authority:** the versioned admin API resolves operation-specific grants from the service-role-backed admin role table using a verified Clerk account email. Verify the role table, grants and revocation in staging. Evaluation stays disabled pending a decision on access, retention and public results.
 4. **Proxy trust and rate limits:** forwarded headers are now gated on configured trusted proxies; voice request size is enforced from `Content-Length` and a capped read; feedback has a dedicated limiter. Ingress CIDRs and deployed proxy behavior still require verification.
 5. **Identity token context:** prior review noted disabled audience verification and the need to define token context and malformed-header behavior. Verify and resolve explicitly.
 6. **Offline cache isolation:** prior review found global browser cache keys. Verify identity partitioning and purge behavior across sign-out/account switch.
