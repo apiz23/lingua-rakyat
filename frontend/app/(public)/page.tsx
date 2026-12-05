@@ -1,7 +1,5 @@
-import Image from "next/image"
-import { ArrowRight, ArrowDown, FileText, Globe, ShieldCheck } from "lucide-react"
-import { Button } from "@/components/ui/button"
-import { LocalizedLink as Link, UiText } from "@/components/i18n"
+import { ArrowDown, ArrowRight, FileText } from "lucide-react"
+import { LocalizedLink as Link } from "@/components/i18n"
 import { getLocale } from "@/lib/i18n/server"
 import Footer from "@/components/footer"
 import { TechStackLogos } from "@/components/tech-stack-logos"
@@ -10,11 +8,10 @@ import {
   getExperienceCopy,
   TECH_STACK,
 } from "@/components/landing/experience-copy"
-import { HeroHeading } from "@/components/landing/hero-heading"
+import { NodusHero } from "@/components/landing/nodus-hero"
 import { AnswerExperience } from "@/components/landing/story"
 import { StoryStage } from "@/components/landing/story-stage"
 import { BentoCapabilities } from "@/components/landing/bento-capabilities"
-import { MagneticButton } from "@/components/landing/magnetic-button"
 import { DocumentComparison } from "@/components/landing/comparison"
 import { ExperienceShell } from "@/components/landing/experience-shell"
 import { LandingDemoPlayer } from "@/components/landing/demo-player"
@@ -23,148 +20,90 @@ import styles from "./landing.module.css"
 const DEMO_VIDEO_SRC =
   "https://stream.mux.com/VZtzUzGRv02OhRnZCxcNg49OilvolTqdnFLEqBsTwaxU/medium.mp4"
 
+const MARQUEE_ITEMS = [
+  "LHDN",
+  "KWSP",
+  "JPN",
+  "PERKESO",
+  "IMIGRESEN",
+  "PTPTN",
+  "BAHASA MELAYU",
+  "ENGLISH",
+  "中文",
+  "VERIFIED CITATIONS",
+]
+
 export default async function Home() {
   const language = await getLocale()
   const copy = getLandingCopy(language)
   const experience = getExperienceCopy(language)
   const comparison = getComparison(language)
+  const ms = language === "ms"
 
   return (
     <ExperienceShell>
       <main id="landing-main" tabIndex={-1}>
-        <section className={styles.hero} data-hero aria-labelledby="hero-title">
-          <div className={styles.heroCopy}>
-            <div className={styles.eyebrowPill}>
-              <span className={styles.eyebrowDot} aria-hidden="true" />
-              <span>
-                <UiText text="Lingua Rakyat" /> · {experience.languages}
-              </span>
-            </div>
+        <NodusHero
+          language={language}
+          headline1={copy.headline1}
+          headline2={copy.headline2}
+          subhead={copy.subhead}
+          cta={copy.cta}
+          ctaSecondary={copy.ctaSecondary}
+          howItWorks={copy.howItWorks}
+        />
 
-            <div id="hero-title">
-              <HeroHeading
-                key={language}
-                first={copy.headline1}
-                second={copy.headline2}
-              />
-            </div>
-
-            <p className={styles.heroSubhead}>{copy.subhead}</p>
-
-            <div className={styles.actions}>
-              <MagneticButton>
-                <Button asChild size="lg">
-                  <Link href="/workspace">
-                    {copy.cta}
-                    <ArrowRight data-icon="inline-end" aria-hidden="true" />
-                  </Link>
-                </Button>
-              </MagneticButton>
-              <a href="#demo-section" className={styles.textLink}>
-                {copy.ctaSecondary}
-                <ArrowRight aria-hidden="true" size={17} />
-              </a>
-            </div>
-
-            <div
-              className={styles.languages}
-              aria-label={experience.languages}
-            >
-              <Globe aria-hidden="true" size={16} />
-              <span className={styles.langChip} lang="ms">
-                Bahasa Melayu
-              </span>
-              <span className={styles.langChip} lang="en">
-                English
-              </span>
-              <span className={styles.langChip} lang="zh">
-                中文
-              </span>
-            </div>
-          </div>
-
-          <div
-            className={styles.heroVisual}
-            role="img"
-            aria-label={experience.illustration}
+        {/* Editorial Statement Interlude */}
+        <section
+          aria-labelledby="statement-heading"
+          className="mx-auto max-w-5xl px-4 py-24 text-center sm:px-6 lg:py-36"
+        >
+          <p className="mb-5 font-mono text-xs font-semibold tracking-[0.14em] text-primary uppercase">
+            {ms
+              ? "Dokumen anda. Bahasa anda. Bukti sebenar."
+              : "Your documents. Your language. Verified proof."}
+          </p>
+          <h2
+            id="statement-heading"
+            className="font-heading text-3xl font-bold tracking-[-0.035em] text-balance text-foreground sm:text-5xl lg:text-6xl lg:leading-[1.05]"
           >
-            <div className={styles.heroBackdrop} aria-hidden="true">
-              <Image
-                src="/assets/background-new3.webp"
-                alt=""
-                fill
-                sizes="(max-width: 1024px) 100vw, 45vw"
-                priority
-              />
-            </div>
-
-            <div className={styles.visualStage}>
-              <div className={styles.heroCard} data-parallax="-30">
-                <Image
-                  src="/assets/MyKad.webp"
-                  alt=""
-                  width={1536}
-                  height={1024}
-                  sizes="(max-width: 700px) 45vw, 20vw"
-                />
-              </div>
-              <div className={styles.heroPassport} data-parallax="-45">
-                <Image
-                  src="/assets/passport.webp"
-                  alt=""
-                  width={1536}
-                  height={1024}
-                  sizes="(max-width: 700px) 40vw, 18vw"
-                />
-              </div>
-              <div className={styles.heroPerson} data-parallax="-15">
-                <Image
-                  src="/assets/person.webp"
-                  alt=""
-                  width={680}
-                  height={1024}
-                  sizes="(max-width: 700px) 58vw, 24vw"
-                  priority
-                />
-              </div>
-            </div>
-
-            <div className={styles.citationFloat}>
-              <span className={styles.citationBadge}>
-                <ShieldCheck aria-hidden="true" size={16} />
-                <UiText text="Grounded in source PDFs" />
+            {experience.problem.map((line) => (
+              <span key={line} className="block">
+                {line}
               </span>
-              <a href="#the-problem" className={styles.textLink}>
-                {experience.journey}
-                <ArrowDown aria-hidden="true" size={15} />
-              </a>
-            </div>
-          </div>
+            ))}
+          </h2>
         </section>
 
+        {/* Problem -> Solution Editorial Band */}
         <div className={styles.bandSurface}>
           <section
             id="the-problem"
             className={styles.sectionWrap}
-            aria-labelledby="problem-heading"
+            aria-labelledby="solution-heading"
           >
             <div className={styles.narrativeGrid}>
-              <h2 id="problem-heading" className={styles.problemTitle}>
-                {experience.problem.map((line) => (
-                  <span key={line} data-progress-word>
-                    {line}
-                  </span>
-                ))}
-              </h2>
+              <div>
+                <p className="mb-3 font-mono text-xs font-semibold tracking-[0.14em] text-primary uppercase">
+                  01 — {experience.solution}
+                </p>
+                <h2 id="solution-heading" className={styles.problemTitle}>
+                  {experience.solution}
+                </h2>
+                <p className="mt-5 max-w-[52ch] text-base leading-relaxed text-muted-foreground">
+                  {experience.problemDescription}
+                </p>
+              </div>
 
               <div id="the-solution" className={styles.solutionCard}>
                 <div className="flex items-center gap-3">
-                  <span className="inline-flex size-9 items-center justify-center rounded-md bg-primary/10 text-primary">
+                  <span className="inline-flex size-9 items-center justify-center rounded-lg bg-primary/10 text-primary">
                     <FileText aria-hidden="true" size={18} />
                   </span>
-                  <h2 id="solution-heading">{experience.solution}</h2>
+                  <h3 className="font-heading text-lg font-semibold text-foreground">
+                    {ms ? "Jawapan terus dengan petikan rasmi" : "Plain answers with verified citations"}
+                  </h3>
                 </div>
-                <p>{experience.problemDescription}</p>
                 <p>{experience.solutionDescription}</p>
                 <div>
                   <a href="#how-it-works" className={styles.textLink}>
@@ -180,6 +119,18 @@ export default async function Home() {
         <StoryStage language={language} />
         <AnswerExperience copy={experience} />
 
+        {/* Horizontal Marquee Ticker */}
+        <div className={styles.marqueeWrap} aria-hidden="true">
+          <div className={styles.marqueeTrack}>
+            {[...MARQUEE_ITEMS, ...MARQUEE_ITEMS].map((item, idx) => (
+              <span key={`${item}-${idx}`}>
+                {item}
+                <i className={styles.marqueeDot} />
+              </span>
+            ))}
+          </div>
+        </div>
+
         <BentoCapabilities language={language} />
 
         <DocumentComparison
@@ -188,14 +139,19 @@ export default async function Home() {
           label={experience.comparison}
         />
 
+        {/* Technology & 4-Step Pipeline */}
         <div className={styles.bandSurface}>
           <section
-            id="how-it-works"
             className={styles.sectionWrap}
             aria-labelledby="technology-heading"
           >
             <div className={styles.sectionHeader}>
-              <h2 id="technology-heading">{experience.stackHeading}</h2>
+              <div>
+                <p className="mb-2 font-mono text-xs font-semibold tracking-[0.14em] text-primary uppercase">
+                  02 — {copy.howItWorks}
+                </p>
+                <h2 id="technology-heading">{experience.stackHeading}</h2>
+              </div>
               <p>{experience.stackDescription}</p>
             </div>
             <TechStackLogos techs={TECH_STACK} />
@@ -211,13 +167,19 @@ export default async function Home() {
           </section>
         </div>
 
+        {/* Interactive Desktop + Mobile Demo Stage */}
         <section
           className={styles.sectionWrap}
           id="demo-section"
           aria-labelledby="demo-heading"
         >
           <div className={styles.sectionHeader}>
-            <h2 id="demo-heading">{copy.watchDemo}</h2>
+            <div>
+              <p className="mb-2 font-mono text-xs font-semibold tracking-[0.14em] text-primary uppercase">
+                03 — {copy.watchDemo}
+              </p>
+              <h2 id="demo-heading">{copy.watchDemo}</h2>
+            </div>
             <p>{copy.seeItWork}</p>
           </div>
           <div className={styles.videoFrame}>
@@ -229,23 +191,6 @@ export default async function Home() {
                 <ArrowRight aria-hidden="true" size={18} />
               </Link>
             </noscript>
-          </div>
-        </section>
-
-        <section className={styles.sectionWrap} aria-labelledby="closing-heading">
-          <div className={styles.closingBanner}>
-            <h2 id="closing-heading">{experience.finalTitle}</h2>
-            <div className={styles.closingActions}>
-              <p>{copy.builtFor}</p>
-              <MagneticButton>
-                <Button asChild size="lg">
-                  <Link href="/workspace">
-                    {copy.cta}
-                    <ArrowRight aria-hidden="true" data-icon="inline-end" />
-                  </Link>
-                </Button>
-              </MagneticButton>
-            </div>
           </div>
         </section>
       </main>

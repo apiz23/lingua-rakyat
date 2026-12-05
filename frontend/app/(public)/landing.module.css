@@ -950,3 +950,56 @@
     position: static;
   }
 }
+
+
+/* ── Nodus-inspired Marquee Strip ───────────────────────────────────────── */
+
+.marqueeWrap {
+  overflow: hidden;
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  background: var(--muted);
+  padding: 0.85rem 0;
+}
+
+.marqueeTrack {
+  display: flex;
+  width: max-content;
+  gap: 2.5rem;
+  animation: lr-marquee 28s linear infinite;
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--muted-foreground);
+}
+
+.marqueeTrack span {
+  display: inline-flex;
+  align-items: center;
+  gap: 2.5rem;
+}
+
+.marqueeDot {
+  display: inline-block;
+  width: 0.35rem;
+  height: 0.35rem;
+  border-radius: 999px;
+  background: var(--primary);
+}
+
+@keyframes lr-marquee {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(-50%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .marqueeTrack {
+    animation: none;
+  }
+}
