@@ -48,20 +48,23 @@ function MetricCard({
   live?: boolean
 }) {
   return (
-    <div className="flex flex-col rounded-xl border border-border bg-card/60 p-6">
-      <p className="mb-2 flex items-center gap-2 text-[10px] font-semibold tracking-[0.14em] text-muted-foreground uppercase">
-        {icon} {<UiText text={title} />}
+    <div className="flex flex-col rounded-2xl border border-border bg-card p-6 transition-colors hover:border-primary/40">
+      <p className="mb-3 flex items-center gap-2 text-[11px] font-semibold tracking-[0.12em] text-muted-foreground uppercase">
+        <span className="inline-flex h-7 w-7 items-center justify-center rounded-md bg-primary/10 text-primary">
+          {icon}
+        </span>
+        {<UiText text={title} />}
         {live && (
-          <span className="ml-auto inline-flex items-center gap-1 border border-success/20 bg-success/10 px-1.5 py-0.5 text-[9px] font-semibold text-success">
+          <span className="ml-auto inline-flex items-center gap-1 rounded-full border border-success/25 bg-success/10 px-2 py-0.5 text-[10px] font-semibold text-success">
             {" "}
             <UiText text="LIVE" />{" "}
           </span>
         )}
       </p>
-      <div className="mb-1 font-heading text-2xl font-bold text-foreground">
+      <div className="mb-1.5 font-heading text-3xl font-bold tracking-tight tabular-nums text-foreground">
         {value}
       </div>
-      <p className="text-xs text-muted-foreground">
+      <p className="text-xs leading-relaxed text-muted-foreground">
         {<UiText text={description} />}
       </p>
     </div>
@@ -424,7 +427,7 @@ export default function ResultsPage() {
         title={copy.heading}
         description={copy.subtitle}
         className={
-          "mb-10 rounded-none border-x-0 border-t-0 border-b border-border bg-transparent px-0 pb-8 sm:px-0 [&_h1]:font-[inherit] [&_h1]:text-5xl [&_h1]:font-normal [&_h1]:tracking-tight sm:[&_h1]:text-6xl [&_p]:font-sans " +
+          "mb-8 rounded-2xl border border-border bg-muted/60 px-6 py-8 sm:px-8 sm:py-10 [&_h1]:font-[inherit] [&_h1]:text-4xl [&_h1]:font-normal [&_h1]:tracking-tight sm:[&_h1]:text-5xl [&_p]:font-sans " +
           editorialFont.className
         }
       >
@@ -443,15 +446,24 @@ export default function ResultsPage() {
 
       <nav
         aria-label={t("On this page")}
-        className="mb-10 flex flex-wrap gap-x-6 gap-y-3 text-sm text-muted-foreground"
+        className="mb-10 flex flex-wrap gap-2 text-xs font-medium text-muted-foreground"
       >
-        <a href="#performance" className="hover:text-primary">
+        <a
+          href="#performance"
+          className="rounded-full border border-border bg-card px-3.5 py-1.5 transition-colors hover:border-primary/40 hover:bg-secondary/50 hover:text-primary"
+        >
           {copy.qualityMetricsHeading}
         </a>
-        <a href="#capabilities" className="hover:text-primary">
+        <a
+          href="#capabilities"
+          className="rounded-full border border-border bg-card px-3.5 py-1.5 transition-colors hover:border-primary/40 hover:bg-secondary/50 hover:text-primary"
+        >
           {copy.featuresHeading}
         </a>
-        <a href="#impact" className="hover:text-primary">
+        <a
+          href="#impact"
+          className="rounded-full border border-border bg-card px-3.5 py-1.5 transition-colors hover:border-primary/40 hover:bg-secondary/50 hover:text-primary"
+        >
           {copy.sdgHeading}
         </a>
       </nav>
@@ -567,7 +579,7 @@ export default function ResultsPage() {
       {loading ? (
         <MetricsFallback />
       ) : (
-        <div className="mb-12 grid gap-5 sm:grid-cols-2 xl:grid-cols-3">
+        <div className="mb-12 grid gap-5 sm:grid-cols-2">
           <MetricCard
             title={copy.metricRougeTitle}
             value={rougeVal}
@@ -627,7 +639,7 @@ export default function ResultsPage() {
         <CheckCircle2 className="mr-2 h-5 w-5 text-primary" />
         {copy.featuresHeading}
       </h2>
-      <div className="mb-12 border-y border-border bg-transparent">
+      <div className="mb-12 overflow-hidden rounded-2xl border border-border bg-card">
         <div className="divide-y divide-border">
           {copy.features.map((f) => (
             <ComplianceRow
@@ -654,12 +666,20 @@ export default function ResultsPage() {
         <Globe2 className="mr-2 h-5 w-5 text-primary" />
         {copy.sdgHeading}
       </h2>
-      <div className="grid gap-0 divide-y divide-border sm:grid-cols-3 sm:divide-x sm:divide-y-0">
-        {copy.sdgs.map(({ sdg, label, desc }) => (
-          <div key={sdg} className="bg-transparent p-5 sm:p-6">
+      <div className="grid gap-4 lg:grid-cols-12">
+        {copy.sdgs.map(({ sdg, label, desc }, idx) => (
+          <div
+            key={sdg}
+            className={cn(
+              "rounded-2xl border border-border bg-card p-6 transition-colors hover:border-primary/40",
+              idx === 0 ? "lg:col-span-5 bg-muted/60" : idx === 1 ? "lg:col-span-7" : "lg:col-span-12"
+            )}
+          >
             <div className="mb-3 flex items-center gap-3">
-              <div className="flex h-12 w-12 shrink-0 items-center justify-center border border-primary/30 bg-primary text-primary-foreground">
-                <span className="font-heading text-xl font-bold">{sdg}</span>
+              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-primary text-primary-foreground">
+                <span className="font-heading text-lg font-bold tabular-nums">
+                  {sdg}
+                </span>
               </div>
               <p className="text-xs font-semibold text-primary">
                 {<UiText text={label} />}
@@ -672,7 +692,7 @@ export default function ResultsPage() {
         ))}
       </div>
 
-      <div className="mt-12 grid grid-cols-2 gap-6 border-y border-border py-8 sm:grid-cols-4">
+      <div className="mt-10 grid grid-cols-2 gap-6 rounded-2xl border border-border bg-muted/60 px-6 py-8 sm:grid-cols-4">
         {[
           { value: "33M+", label: copy.statMalaysians },
           { value: "3", label: copy.statLanguages },
@@ -680,7 +700,7 @@ export default function ResultsPage() {
           { value: "≤ 6th", label: copy.statReading },
         ].map(({ value, label }) => (
           <div key={label} className="text-center">
-            <div className="font-heading text-3xl font-bold text-primary">
+            <div className="font-heading text-3xl font-bold tabular-nums text-primary">
               {value}
             </div>
             <div className="mt-1 text-xs text-muted-foreground">

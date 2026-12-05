@@ -64,10 +64,10 @@ function SectionHeader({
 }) {
   return (
     <div className="mb-5 flex items-center gap-3">
-      <div className="flex h-8 w-8 shrink-0 items-center justify-center bg-primary/10">
+      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-primary/15 bg-primary/10">
         <Icon className="h-4 w-4 text-primary" />
       </div>
-      <h2 className="font-heading text-lg font-bold text-foreground sm:text-xl">
+      <h2 className="font-heading text-lg font-bold tracking-tight text-foreground sm:text-xl">
         {<UiText text={label} />}
       </h2>
       {badge && (
@@ -353,7 +353,7 @@ export default function AboutPage() {
           <PageIntro
             eyebrow={copy.badge}
             className={
-              "rounded-none border-x-0 border-t-0 border-b border-border bg-transparent px-0 pb-8 sm:px-0 [&_h1]:font-[inherit] [&_h1]:text-5xl [&_h1]:font-normal [&_h1]:tracking-tight sm:[&_h1]:text-6xl [&_p]:font-sans " +
+              "rounded-2xl border border-border bg-muted/60 px-6 py-8 sm:px-8 sm:py-10 [&_h1]:font-[inherit] [&_h1]:text-4xl [&_h1]:font-normal [&_h1]:tracking-tight sm:[&_h1]:text-5xl [&_p]:font-sans " +
               editorialFont.className
             }
             title={copy.heading}
@@ -362,7 +362,7 @@ export default function AboutPage() {
 
           <nav
             aria-label={isMalay ? t("Kandungan halaman") : t("On this page")}
-            className="flex flex-wrap gap-x-6 gap-y-3 border-b border-border pb-6 text-sm text-muted-foreground"
+            className="flex flex-wrap gap-2 text-xs font-medium text-muted-foreground"
           >
             {[
               { id: "overview", label: copy.overviewLabel },
@@ -374,15 +374,15 @@ export default function AboutPage() {
               <a
                 key={item.id}
                 href={"#" + item.id}
-                className="underline-offset-4 hover:text-primary hover:underline"
+                className="rounded-full border border-border bg-card px-3.5 py-1.5 transition-colors hover:border-primary/40 hover:bg-secondary/50 hover:text-primary"
               >
                 {<UiText text={item.label} />}
               </a>
             ))}
           </nav>
-          <div className="grid gap-10 lg:gap-14 xl:grid-cols-[minmax(0,1.7fr)_minmax(260px,1fr)]">
+          <div className="grid gap-10 lg:gap-12 xl:grid-cols-[minmax(0,1.65fr)_minmax(280px,1fr)]">
             <div className="min-w-0 space-y-10">
-              <section className="min-w-0 overflow-hidden border-t border-border bg-transparent">
+              <section className="min-w-0 overflow-hidden rounded-2xl border border-border bg-card p-5 sm:p-7">
                 <SectionAnchor id="overview" />
                 <div className="pt-6 pb-2">
                   <SectionHeader icon={BookOpen} label={copy.overviewLabel} />
@@ -560,8 +560,8 @@ export default function AboutPage() {
               </section>
             </div>
 
-            <div className="min-w-0 space-y-10">
-              <section className="min-w-0 overflow-hidden border-t border-border bg-transparent">
+            <div className="min-w-0 space-y-6 xl:sticky xl:top-24 xl:self-start">
+              <section className="min-w-0 overflow-hidden rounded-2xl border border-border bg-card p-5 sm:p-6">
                 <SectionAnchor id="tech-stack" />
                 <div className="pt-6 pb-2">
                   <SectionHeader icon={Layers} label={copy.techLabel} />
@@ -595,13 +595,13 @@ export default function AboutPage() {
             </div>
           </div>
 
-          <div className="grid gap-10 lg:gap-14 xl:grid-cols-[minmax(0,1.7fr)_minmax(260px,1fr)]">
-            <section className="min-w-0 overflow-hidden border-t border-border bg-transparent">
+          <div className="grid gap-8 lg:grid-cols-2">
+            <section className="min-w-0 overflow-hidden rounded-2xl border border-border bg-card p-5 sm:p-6">
               <SectionAnchor id="features" />
-              <div className="pt-6 pb-2">
+              <div className="pb-2">
                 <SectionHeader icon={Zap} label={copy.featuresLabel} />
               </div>
-              <div className="space-y-3 p-5">
+              <div className="space-y-3 pt-2">
                 {keyFeatures.map((feat) => (
                   <Card key={feat.label} className="bg-card/40">
                     <CardContent className="pt-3 pb-3">

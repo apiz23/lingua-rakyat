@@ -1,7 +1,6 @@
 import Image from "next/image"
-import { ArrowRight, ArrowDown, FileText, Globe } from "lucide-react"
-import { Button } from "@/components/ui/button"
-import { LocalizedLink as Link, UiText } from "@/components/i18n"
+import { ArrowDown, ArrowRight, FileText } from "lucide-react"
+import { LocalizedLink as Link } from "@/components/i18n"
 import { getLocale } from "@/lib/i18n/server"
 import Footer from "@/components/footer"
 import { TechStackLogos } from "@/components/tech-stack-logos"
@@ -10,8 +9,10 @@ import {
   getExperienceCopy,
   TECH_STACK,
 } from "@/components/landing/experience-copy"
-import { HeroHeading } from "@/components/landing/hero-heading"
-import { DocumentStory, AnswerExperience } from "@/components/landing/story"
+import { NodusHero } from "@/components/landing/nodus-hero"
+import { AnswerExperience } from "@/components/landing/story"
+import { StoryStage } from "@/components/landing/story-stage"
+import { BentoCapabilities } from "@/components/landing/bento-capabilities"
 import { DocumentComparison } from "@/components/landing/comparison"
 import { ExperienceShell } from "@/components/landing/experience-shell"
 import { LandingDemoPlayer } from "@/components/landing/demo-player"
@@ -20,171 +21,150 @@ import styles from "./landing.module.css"
 const DEMO_VIDEO_SRC =
   "https://stream.mux.com/VZtzUzGRv02OhRnZCxcNg49OilvolTqdnFLEqBsTwaxU/medium.mp4"
 
+const MARQUEE_ITEMS = [
+  "LHDN",
+  "KWSP",
+  "JPN",
+  "PERKESO",
+  "IMIGRESEN",
+  "PTPTN",
+  "BAHASA MELAYU",
+  "ENGLISH",
+  "中文",
+  "VERIFIED CITATIONS",
+]
+
 export default async function Home() {
   const language = await getLocale()
   const copy = getLandingCopy(language)
   const experience = getExperienceCopy(language)
   const comparison = getComparison(language)
+  const ms = language === "ms"
 
   return (
     <ExperienceShell>
       <main id="landing-main" tabIndex={-1}>
-        <section className={styles.hero} data-hero aria-labelledby="hero-title">
-          <div
-            className={styles.heroLandscape}
-            data-parallax="65"
-            aria-hidden="true"
-          >
-            <Image
-              src="/assets/background-new3.webp"
-              alt=""
-              fill
-              sizes="100vw"
-              priority
-            />
-          </div>
-          <div className={styles.heroContent}>
-            <div id="hero-title">
-              <HeroHeading
-                key={language}
-                first={copy.headline1}
-                second={copy.headline2}
-              />
-            </div>
-            <div className={styles.heroIntroduction}>
-              <p>{copy.subhead}</p>
-              <div className={styles.actions}>
-                <Button asChild size="lg">
-                  <Link href="/workspace">
-                    {copy.cta}
-                    <ArrowRight data-icon="inline-end" aria-hidden="true" />
-                  </Link>
-                </Button>
-                <a href="#demo-section" className={styles.textLink}>
-                  {copy.ctaSecondary}
-                  <ArrowRight aria-hidden="true" size={18} />
-                </a>
-              </div>
-              <div
-                className={styles.languages}
-                aria-label={experience.languages}
-              >
-                <Globe aria-hidden="true" size={16} />
-                <span lang="ms">{"Bahasa Melayu"}</span>
-                <span lang="en">{"English"}</span>
-                <span lang="zh">{"中文"}</span>
-              </div>
-            </div>
-          </div>
-          <div
-            className={styles.heroArt}
-            role="img"
-            aria-label={experience.illustration}
-          >
-            <div className={styles.artOrbit} aria-hidden="true" />
-            <div className={styles.heroCard} data-parallax="-65">
-              <Image
-                src="/assets/MyKad.webp"
-                alt=""
-                width={1536}
-                height={1024}
-                sizes="(max-width: 700px) 45vw, 24vw"
-              />
-            </div>
-            <div className={styles.heroPassport} data-parallax="-105">
-              <Image
-                src="/assets/passport.webp"
-                alt=""
-                width={1536}
-                height={1024}
-                sizes="(max-width: 700px) 40vw, 22vw"
-              />
-            </div>
-            <div className={styles.heroPerson} data-parallax="-30">
-              <Image
-                src="/assets/person.webp"
-                alt=""
-                width={680}
-                height={1024}
-                sizes="(max-width: 700px) 62vw, 30vw"
-                priority
-              />
-            </div>
-          </div>
-          <a href="#the-problem" className={styles.explore}>
-            {experience.journey}
-            <ArrowDown aria-hidden="true" size={18} />
-          </a>
-        </section>
+        <NodusHero
+          language={language}
+          headline1={copy.headline1}
+          headline2={copy.headline2}
+          subhead={copy.subhead}
+          cta={copy.cta}
+          ctaSecondary={copy.ctaSecondary}
+          howItWorks={copy.howItWorks}
+        />
 
+        {/* Editorial Statement Interlude */}
         <section
-          id="the-problem"
-          className={styles.problem}
-          aria-labelledby="problem-heading"
+          aria-labelledby="statement-heading"
+          className="mx-auto max-w-5xl px-4 py-24 text-center sm:px-6 lg:py-36"
         >
-          <h2 id="problem-heading">
+          <p className="mb-5 font-mono text-xs font-semibold tracking-[0.14em] text-primary uppercase">
+            {ms
+              ? "Dokumen anda. Bahasa anda. Bukti sebenar."
+              : "Your documents. Your language. Verified proof."}
+          </p>
+          <h2
+            id="statement-heading"
+            className="font-heading text-3xl font-bold tracking-[-0.035em] text-balance text-foreground sm:text-5xl lg:text-6xl lg:leading-[1.05]"
+          >
             {experience.problem.map((line) => (
-              <span key={line} data-progress-word>
+              <span key={line} className="block">
                 {line}
               </span>
             ))}
           </h2>
-          <div className={styles.problemNote}>
-            <FileText aria-hidden="true" size={28} strokeWidth={1.3} />
-            <p>{experience.problemDescription}</p>
-            <a href="#the-solution" className={styles.lightLink}>
-              {experience.solution}
-              <ArrowDown aria-hidden="true" size={20} />
-            </a>
-          </div>
         </section>
 
-        <section
-          id="the-solution"
-          className={styles.solution}
-          aria-labelledby="solution-heading"
-        >
-          <div className={styles.solutionArt} data-solution-art>
-            <Image
-              src="/assets/background-new3.webp"
-              alt=""
-              fill
-              sizes="100vw"
-            />
-            <span aria-hidden="true">
-              <UiText text="Lingua Rakyat" />
-            </span>
-          </div>
-          <div className={styles.solutionCopy}>
-            <h2 id="solution-heading">{experience.solution}</h2>
-            <div>
-              <p>{experience.solutionDescription}</p>
-              <a href="#how-it-works" className={styles.textLink}>
-                {experience.journey}
-                <ArrowDown aria-hidden="true" size={18} />
-              </a>
+        {/* Problem -> Solution Editorial Band */}
+        <div className={styles.bandSurface}>
+          <section
+            id="the-problem"
+            className={styles.sectionWrap}
+            aria-labelledby="solution-heading"
+          >
+            <div className={styles.narrativeGrid}>
+              <div>
+                <p className="mb-3 font-mono text-xs font-semibold tracking-[0.14em] text-primary uppercase">
+                  01 — {experience.solution}
+                </p>
+                <h2 id="solution-heading" className={styles.problemTitle}>
+                  {experience.solution}
+                </h2>
+                <p className="mt-5 max-w-[52ch] text-base leading-relaxed text-muted-foreground">
+                  {experience.problemDescription}
+                </p>
+              </div>
+
+              <div id="the-solution" className={styles.solutionCard}>
+                <div className="grid grid-cols-3 gap-2.5 overflow-hidden rounded-xl border border-border/80 bg-muted/50 p-2.5">
+                  <div className="overflow-hidden rounded-lg border border-border/60 bg-card">
+                    <Image
+                      src="/assets/MyKad.webp"
+                      alt="MyKad document illustration"
+                      width={1536}
+                      height={1024}
+                      className="h-24 w-full object-cover"
+                      sizes="(max-width: 768px) 30vw, 180px"
+                    />
+                  </div>
+                  <div className="overflow-hidden rounded-lg border border-border/60 bg-card">
+                    <Image
+                      src="/assets/passport.webp"
+                      alt="Malaysian passport illustration"
+                      width={1536}
+                      height={1024}
+                      className="h-24 w-full object-cover"
+                      sizes="(max-width: 768px) 30vw, 180px"
+                    />
+                  </div>
+                  <div className="overflow-hidden rounded-lg border border-border/60 bg-card">
+                    <Image
+                      src="/assets/person.webp"
+                      alt="Malaysian citizen reading plain-language answers"
+                      width={680}
+                      height={1024}
+                      className="h-24 w-full object-cover object-top"
+                      sizes="(max-width: 768px) 30vw, 180px"
+                    />
+                  </div>
+                </div>
+                <div className="flex items-center gap-3">
+                  <span className="inline-flex size-9 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                    <FileText aria-hidden="true" size={18} />
+                  </span>
+                  <h3 className="font-heading text-lg font-semibold text-foreground">
+                    {ms ? "Jawapan terus dengan petikan rasmi" : "Plain answers with verified citations"}
+                  </h3>
+                </div>
+                <p>{experience.solutionDescription}</p>
+                <div>
+                  <a href="#how-it-works" className={styles.textLink}>
+                    {copy.howItWorks}
+                    <ArrowDown aria-hidden="true" size={16} />
+                  </a>
+                </div>
+              </div>
             </div>
-          </div>
-        </section>
+          </section>
+        </div>
 
-        <DocumentStory copy={experience} />
+        <StoryStage language={language} />
         <AnswerExperience copy={experience} />
 
-        <section className={styles.features} aria-labelledby="features-heading">
-          <div className={styles.featureHeading}>
-            <h2 id="features-heading">{copy.whatItDoes}</h2>
-            <p>{copy.builtFor}</p>
-          </div>
-          <div className={styles.featureList}>
-            {copy.features.map((feature, index) => (
-              <article key={feature.label} data-feature={index}>
-                <feature.icon aria-hidden="true" size={30} strokeWidth={1.3} />
-                <h3>{feature.label}</h3>
-                <p>{feature.desc}</p>
-              </article>
+        {/* Horizontal Marquee Ticker */}
+        <div className={styles.marqueeWrap} aria-hidden="true">
+          <div className={styles.marqueeTrack}>
+            {[...MARQUEE_ITEMS, ...MARQUEE_ITEMS].map((item, idx) => (
+              <span key={`${item}-${idx}`}>
+                {item}
+                <i className={styles.marqueeDot} />
+              </span>
             ))}
           </div>
-        </section>
+        </div>
+
+        <BentoCapabilities language={language} />
 
         <DocumentComparison
           copy={comparison}
@@ -192,44 +172,50 @@ export default async function Home() {
           label={experience.comparison}
         />
 
-        <section
-          className={styles.technology}
-          aria-labelledby="technology-heading"
-        >
-          <div className={styles.technologyHeading}>
-            <h2 id="technology-heading">{experience.stackHeading}</h2>
-            <p>{experience.stackDescription}</p>
-          </div>
-          <TechStackLogos techs={TECH_STACK} />
-          <details className={styles.pipeline}>
-            <summary>
-              {copy.howItWorks}
-              <span aria-hidden="true">{"+"}</span>
-            </summary>
-            <ol>
+        {/* Technology & 4-Step Pipeline */}
+        <div className={styles.bandSurface}>
+          <section
+            className={styles.sectionWrap}
+            aria-labelledby="technology-heading"
+          >
+            <div className={styles.sectionHeader}>
+              <div>
+                <p className="mb-2 font-mono text-xs font-semibold tracking-[0.14em] text-primary uppercase">
+                  02 — {copy.howItWorks}
+                </p>
+                <h2 id="technology-heading">{experience.stackHeading}</h2>
+              </div>
+              <p>{experience.stackDescription}</p>
+            </div>
+            <TechStackLogos techs={TECH_STACK} />
+            <ol className={styles.pipelineGrid}>
               {copy.steps.map((step) => (
-                <li key={step.n}>
-                  <span>{step.n}</span>
-                  <div>
-                    <h3>{step.title}</h3>
-                    <p>{step.desc}</p>
-                  </div>
+                <li key={step.n} className={styles.pipelineStep}>
+                  <span className={styles.pipelineNum}>{step.n}</span>
+                  <h3>{step.title}</h3>
+                  <p>{step.desc}</p>
                 </li>
               ))}
             </ol>
-          </details>
-        </section>
+          </section>
+        </div>
 
+        {/* Interactive Desktop + Mobile Demo Stage */}
         <section
-          className={styles.demo}
+          className={styles.sectionWrap}
           id="demo-section"
           aria-labelledby="demo-heading"
         >
-          <div className={styles.demoHeading}>
-            <h2 id="demo-heading">{copy.watchDemo}</h2>
+          <div className={styles.sectionHeader}>
+            <div>
+              <p className="mb-2 font-mono text-xs font-semibold tracking-[0.14em] text-primary uppercase">
+                03 — {copy.watchDemo}
+              </p>
+              <h2 id="demo-heading">{copy.watchDemo}</h2>
+            </div>
             <p>{copy.seeItWork}</p>
           </div>
-          <div className={styles.video}>
+          <div className={styles.videoFrame}>
             <LandingDemoPlayer src={DEMO_VIDEO_SRC} />
             <noscript>
               <p>{experience.demoLoading}</p>
@@ -238,26 +224,6 @@ export default async function Home() {
                 <ArrowRight aria-hidden="true" size={18} />
               </Link>
             </noscript>
-          </div>
-        </section>
-
-        <section className={styles.closing} aria-labelledby="closing-heading">
-          <div className={styles.closingWords} aria-hidden="true">
-            {experience.voices.map((word) => (
-              <span key={word}>{word}</span>
-            ))}
-          </div>
-          <div className={styles.closingContent}>
-            <h2 id="closing-heading">{experience.finalTitle}</h2>
-            <div>
-              <p>{copy.builtFor}</p>
-              <Button asChild size="lg">
-                <Link href="/workspace">
-                  {copy.cta}
-                  <ArrowRight aria-hidden="true" data-icon="inline-end" />
-                </Link>
-              </Button>
-            </div>
           </div>
         </section>
       </main>

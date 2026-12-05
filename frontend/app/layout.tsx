@@ -18,21 +18,22 @@ import OfflineProvider from "@/components/offline-provider"
 import { getLocale } from "@/lib/i18n/server"
 
 import {
-  Atkinson_Hyperlegible,
-  Bricolage_Grotesque,
+  Plus_Jakarta_Sans,
+  Sora,
   JetBrains_Mono,
 } from "next/font/google"
 
-const atkinson = Atkinson_Hyperlegible({
+const jakarta = Plus_Jakarta_Sans({
   subsets: ["latin"],
   variable: "--font-sans",
-  weight: ["400", "700"],
+  weight: ["400", "500", "600", "700"],
   display: "swap",
 })
 
-const bricolage = Bricolage_Grotesque({
+const sora = Sora({
   subsets: ["latin"],
   variable: "--font-heading",
+  weight: ["500", "600", "700"],
   display: "swap",
 })
 
@@ -104,8 +105,8 @@ export default async function RootLayout({
       suppressHydrationWarning
       className={cn(
         "antialiased",
-        atkinson.variable,
-        bricolage.variable,
+        jakarta.variable,
+        sora.variable,
         jetbrainsMono.variable
       )}
     >
