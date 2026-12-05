@@ -38,9 +38,9 @@ export function useLandingMotion(
               .forEach((word) => {
                 gsap.fromTo(
                   word,
-                  { color: "#94ad9d" },
+                  { color: "var(--muted-foreground)" },
                   {
-                    color: "#f7f3e9",
+                    color: "var(--foreground)",
                     ease: "none",
                     scrollTrigger: {
                       trigger: word,

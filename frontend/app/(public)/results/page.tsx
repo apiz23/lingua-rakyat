@@ -579,7 +579,7 @@ export default function ResultsPage() {
       {loading ? (
         <MetricsFallback />
       ) : (
-        <div className="mb-12 grid gap-5 sm:grid-cols-2 xl:grid-cols-3">
+        <div className="mb-12 grid gap-5 sm:grid-cols-2">
           <MetricCard
             title={copy.metricRougeTitle}
             value={rougeVal}
@@ -666,11 +666,14 @@ export default function ResultsPage() {
         <Globe2 className="mr-2 h-5 w-5 text-primary" />
         {copy.sdgHeading}
       </h2>
-      <div className="grid gap-4 sm:grid-cols-3">
-        {copy.sdgs.map(({ sdg, label, desc }) => (
+      <div className="grid gap-4 lg:grid-cols-12">
+        {copy.sdgs.map(({ sdg, label, desc }, idx) => (
           <div
             key={sdg}
-            className="rounded-2xl border border-border bg-card p-6 transition-colors hover:border-primary/40"
+            className={cn(
+              "rounded-2xl border border-border bg-card p-6 transition-colors hover:border-primary/40",
+              idx === 0 ? "lg:col-span-5 bg-secondary/40" : idx === 1 ? "lg:col-span-7" : "lg:col-span-12"
+            )}
           >
             <div className="mb-3 flex items-center gap-3">
               <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-primary text-primary-foreground">

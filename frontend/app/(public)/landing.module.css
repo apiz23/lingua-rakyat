@@ -487,3 +487,466 @@
     grid-template-columns: 1fr;
   }
 }
+
+
+.landing {
+  background: var(--background);
+  color: var(--foreground);
+}
+
+/* ── DocumentStory ──────────────────────────────────────────────────────── */
+
+.story {
+  width: min(80rem, calc(100% - 2 * clamp(1.25rem, 4vw, 3rem)));
+  margin: 0 auto;
+  padding: clamp(4rem, 9vh, 7rem) 0;
+}
+
+.story > h2 {
+  margin: 0 0 clamp(2rem, 4vw, 3rem);
+  max-width: 24ch;
+  font-family: var(--font-heading);
+  font-size: clamp(1.85rem, 3.4vw, 2.85rem);
+  font-weight: 700;
+  line-height: 1.08;
+  letter-spacing: -0.025em;
+  text-wrap: balance;
+}
+
+.storyGrid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: clamp(2rem, 5vw, 4rem);
+  align-items: start;
+}
+
+.storyVisual {
+  position: sticky;
+  top: 6rem;
+  display: grid;
+  min-height: 25rem;
+  padding: clamp(1.5rem, 3vw, 2.25rem);
+  border: 1px solid var(--border);
+  border-radius: calc(var(--radius) * 1.75);
+  background: color-mix(in oklab, var(--secondary) 45%, var(--card));
+  box-shadow: var(--shadow-md);
+  overflow: hidden;
+}
+
+.storyPaper {
+  grid-area: 1 / 1;
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  padding: 1.5rem;
+  border: 1px solid var(--border);
+  border-radius: calc(var(--radius) * 1.25);
+  background: var(--card);
+  color: var(--foreground);
+}
+
+.storyPaper > div:first-child {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--primary);
+}
+
+.storyPaper > div:first-child span:last-child {
+  margin-left: auto;
+  color: var(--muted-foreground);
+}
+
+.storyPaper p {
+  margin: 0;
+  font-size: 0.92rem;
+  line-height: 1.65;
+  color: var(--muted-foreground);
+}
+
+.paperRules {
+  height: 1px;
+  background: var(--border);
+}
+
+.storyLayer {
+  grid-area: 1 / 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 0.85rem;
+  padding: 1.5rem;
+  border: 1px solid var(--border);
+  border-radius: calc(var(--radius) * 1.25);
+  background: var(--card);
+  color: var(--foreground);
+  box-shadow: var(--shadow-sm);
+}
+
+.storyLayer > span:first-of-type {
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--primary);
+}
+
+.storyLayer p {
+  margin: 0;
+  font-size: 0.98rem;
+  line-height: 1.6;
+}
+
+.sceneLanguage {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.sceneLanguage span {
+  padding: 0.2rem 0.55rem;
+  border-radius: 6px;
+  background: var(--secondary);
+  color: var(--secondary-foreground);
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
+.citationMark {
+  align-self: flex-start;
+  padding: 0.15rem 0.5rem;
+  border-radius: 6px;
+  background: color-mix(in oklab, var(--primary) 12%, transparent);
+  color: var(--primary);
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+
+.sceneSource {
+  font-size: 0.82rem;
+  color: var(--muted-foreground);
+}
+
+.storyProgress {
+  margin-top: 1rem;
+  height: 3px;
+  width: 100%;
+  border-radius: 999px;
+  background: var(--border);
+  overflow: hidden;
+}
+
+.storyProgress span {
+  display: block;
+  height: 100%;
+  width: 100%;
+  transform-origin: left center;
+  background: var(--primary);
+}
+
+.storySteps {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.storySteps li {
+  padding: 1.35rem 1.5rem;
+  border: 1px solid var(--border);
+  border-radius: calc(var(--radius) * 1.25);
+  background: var(--card);
+  transition: border-color 200ms ease, box-shadow 200ms ease;
+}
+
+.storySteps li:hover {
+  border-color: color-mix(in oklab, var(--primary) 45%, var(--border));
+  box-shadow: var(--shadow-sm);
+}
+
+.stepNumber {
+  display: inline-block;
+  margin-bottom: 0.5rem;
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--primary);
+}
+
+.storySteps h3 {
+  margin: 0 0 0.45rem;
+  font-family: var(--font-heading);
+  font-size: 1.15rem;
+  font-weight: 600;
+}
+
+.storySteps h3 a {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: var(--foreground);
+  text-decoration: none;
+}
+
+.storySteps p {
+  margin: 0;
+  font-size: 0.92rem;
+  line-height: 1.62;
+  color: var(--muted-foreground);
+}
+
+.stageDetail {
+  margin-top: 0.5rem !important;
+  font-size: 0.84rem !important;
+  color: var(--primary) !important;
+}
+
+/* ── AnswerExperience ───────────────────────────────────────────────────── */
+
+.sample {
+  width: min(80rem, calc(100% - 2 * clamp(1.25rem, 4vw, 3rem)));
+  margin: 0 auto;
+  padding: clamp(3rem, 7vh, 5.5rem) 0;
+}
+
+.sampleHeading {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr);
+  gap: 1.5rem 3rem;
+  align-items: end;
+  margin-bottom: clamp(1.75rem, 3.5vw, 2.5rem);
+}
+
+.sampleHeading h2 {
+  margin: 0;
+  font-family: var(--font-heading);
+  font-size: clamp(1.75rem, 3.2vw, 2.6rem);
+  font-weight: 700;
+  line-height: 1.08;
+  letter-spacing: -0.025em;
+}
+
+.sampleHeading p {
+  margin: 0;
+  font-size: 0.98rem;
+  line-height: 1.62;
+  color: var(--muted-foreground);
+}
+
+.answerSpread {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+  gap: 1.25rem;
+}
+
+.answerPage,
+.sourcePage {
+  display: flex;
+  flex-direction: column;
+  gap: 1.15rem;
+  padding: clamp(1.5rem, 3vw, 2rem);
+  border: 1px solid var(--border);
+  border-radius: calc(var(--radius) * 1.5);
+  background: var(--card);
+  box-shadow: var(--shadow-sm);
+}
+
+.sourcePage {
+  background: color-mix(in oklab, var(--secondary) 38%, var(--card));
+}
+
+.previewHeader {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  padding-bottom: 0.85rem;
+  border-bottom: 1px solid var(--border);
+  font-size: 0.86rem;
+  font-weight: 600;
+}
+
+.previewHeader span:last-child {
+  margin-left: auto;
+  padding: 0.2rem 0.6rem;
+  border-radius: 999px;
+  background: var(--secondary);
+  color: var(--secondary-foreground);
+  font-size: 0.74rem;
+}
+
+.question,
+.answer {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+}
+
+.question {
+  padding: 0.9rem 1rem;
+  border-radius: var(--radius);
+  background: var(--secondary);
+  color: var(--secondary-foreground);
+  font-weight: 600;
+}
+
+.question p,
+.answer p {
+  margin: 0;
+  font-size: 0.95rem;
+  line-height: 1.65;
+}
+
+.answer svg {
+  flex-shrink: 0;
+  margin-top: 0.2rem;
+  color: var(--primary);
+}
+
+.citationLink {
+  font-family: var(--font-mono);
+  font-weight: 700;
+  color: var(--primary);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.sourcePage h3 {
+  margin: 0;
+  font-family: var(--font-heading);
+  font-size: 1.1rem;
+  font-weight: 600;
+}
+
+.sourceLabel {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  color: var(--primary);
+}
+
+.sourcePage blockquote {
+  margin: 0;
+  display: flex;
+  gap: 0.75rem;
+  padding: 1rem;
+  border-left: 3px solid var(--primary);
+  border-radius: 0 var(--radius) var(--radius) 0;
+  background: var(--card);
+  color: var(--muted-foreground);
+  font-size: 0.88rem;
+  line-height: 1.65;
+}
+
+.disclaimer {
+  margin: 1rem 0 0;
+  font-size: 0.84rem;
+  color: var(--muted-foreground);
+}
+
+/* ── DocumentComparison ─────────────────────────────────────────────────── */
+
+.comparison {
+  width: min(80rem, calc(100% - 2 * clamp(1.25rem, 4vw, 3rem)));
+  margin: 0 auto;
+  padding: clamp(2rem, 5vh, 4rem) 0;
+}
+
+.comparison details {
+  border: 1px solid var(--border);
+  border-radius: calc(var(--radius) * 1.5);
+  background: var(--card);
+  padding: clamp(1.25rem, 2.5vw, 1.75rem);
+}
+
+.comparison summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  cursor: pointer;
+  list-style: none;
+  font-family: var(--font-heading);
+  font-size: 1.15rem;
+  font-weight: 600;
+  color: var(--foreground);
+}
+
+.comparison summary::-webkit-details-marker {
+  display: none;
+}
+
+.comparisonHeading {
+  margin-top: 1.5rem;
+}
+
+.comparisonHeading h2 {
+  margin: 0 0 0.4rem;
+  font-family: var(--font-heading);
+  font-size: 1.4rem;
+  font-weight: 700;
+}
+
+.comparisonHeading p {
+  margin: 0;
+  color: var(--muted-foreground);
+  font-size: 0.94rem;
+}
+
+.tableScroll {
+  margin-top: 1.25rem;
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.tableScroll table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9rem;
+}
+
+.tableScroll th,
+.tableScroll td {
+  padding: 0.85rem 1rem;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+}
+
+.tableScroll thead th {
+  background: var(--secondary);
+  color: var(--secondary-foreground);
+  font-weight: 600;
+}
+
+.tableScroll tbody tr:last-child th,
+.tableScroll tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.tableScroll td svg {
+  color: var(--primary);
+}
+
+.footnote {
+  margin: 1rem 0 0;
+  font-size: 0.82rem;
+  color: var(--muted-foreground);
+}
+
+@media (max-width: 1024px) {
+  .storyGrid,
+  .sampleHeading,
+  .answerSpread {
+    grid-template-columns: 1fr;
+  }
+
+  .storyVisual {
+    position: static;
+  }
+}

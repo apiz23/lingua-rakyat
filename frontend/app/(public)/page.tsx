@@ -11,7 +11,10 @@ import {
   TECH_STACK,
 } from "@/components/landing/experience-copy"
 import { HeroHeading } from "@/components/landing/hero-heading"
-import { DocumentStory, AnswerExperience } from "@/components/landing/story"
+import { AnswerExperience } from "@/components/landing/story"
+import { StoryStage } from "@/components/landing/story-stage"
+import { BentoCapabilities } from "@/components/landing/bento-capabilities"
+import { MagneticButton } from "@/components/landing/magnetic-button"
 import { DocumentComparison } from "@/components/landing/comparison"
 import { ExperienceShell } from "@/components/landing/experience-shell"
 import { LandingDemoPlayer } from "@/components/landing/demo-player"
@@ -49,12 +52,14 @@ export default async function Home() {
             <p className={styles.heroSubhead}>{copy.subhead}</p>
 
             <div className={styles.actions}>
-              <Button asChild size="lg">
-                <Link href="/workspace">
-                  {copy.cta}
-                  <ArrowRight data-icon="inline-end" aria-hidden="true" />
-                </Link>
-              </Button>
+              <MagneticButton>
+                <Button asChild size="lg">
+                  <Link href="/workspace">
+                    {copy.cta}
+                    <ArrowRight data-icon="inline-end" aria-hidden="true" />
+                  </Link>
+                </Button>
+              </MagneticButton>
               <a href="#demo-section" className={styles.textLink}>
                 {copy.ctaSecondary}
                 <ArrowRight aria-hidden="true" size={17} />
@@ -172,48 +177,10 @@ export default async function Home() {
           </section>
         </div>
 
-        <DocumentStory copy={experience} />
+        <StoryStage language={language} />
         <AnswerExperience copy={experience} />
 
-        <section
-          className={styles.sectionWrap}
-          aria-labelledby="features-heading"
-        >
-          <div className={styles.sectionHeader}>
-            <h2 id="features-heading">{copy.whatItDoes}</h2>
-            <p>{copy.builtFor}</p>
-          </div>
-          <div className={styles.bentoGrid}>
-            {copy.features.map((feature, index) => {
-              const spanClass =
-                index === 0
-                  ? styles.bentoLead
-                  : index === 1
-                    ? styles.bentoCompanion
-                    : ""
-              return (
-                <article
-                  key={feature.label}
-                  data-feature={index}
-                  className={`${styles.bentoCard} ${spanClass}`}
-                >
-                  <div className={styles.bentoTop}>
-                    <span className={styles.bentoIcon}>
-                      <feature.icon aria-hidden="true" size={20} strokeWidth={1.6} />
-                    </span>
-                    <span className={styles.bentoIndex}>
-                      {String(index + 1).padStart(2, "0")}
-                    </span>
-                  </div>
-                  <div>
-                    <h3>{feature.label}</h3>
-                    <p>{feature.desc}</p>
-                  </div>
-                </article>
-              )
-            })}
-          </div>
-        </section>
+        <BentoCapabilities language={language} />
 
         <DocumentComparison
           copy={comparison}
@@ -270,12 +237,14 @@ export default async function Home() {
             <h2 id="closing-heading">{experience.finalTitle}</h2>
             <div className={styles.closingActions}>
               <p>{copy.builtFor}</p>
-              <Button asChild size="lg">
-                <Link href="/workspace">
-                  {copy.cta}
-                  <ArrowRight aria-hidden="true" data-icon="inline-end" />
-                </Link>
-              </Button>
+              <MagneticButton>
+                <Button asChild size="lg">
+                  <Link href="/workspace">
+                    {copy.cta}
+                    <ArrowRight aria-hidden="true" data-icon="inline-end" />
+                  </Link>
+                </Button>
+              </MagneticButton>
             </div>
           </div>
         </section>
