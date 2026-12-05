@@ -1,5 +1,6 @@
 "use client"
 
+import Image from "next/image"
 import { motion, useReducedMotion } from "framer-motion"
 import {
   ArrowRight,
@@ -76,13 +77,13 @@ export function NodusHero({
           </div>
         </motion.div>
 
-        {/* Floating Artifact 2: Mid-left document card + cursor badge */}
+        {/* Floating Artifact 2: Mid-left MyKad document mockup card + cursor badge */}
         <motion.div
           aria-hidden="true"
           initial={reduced ? false : { opacity: 0, x: -24, rotate: -3 }}
           animate={{ opacity: 1, x: 0, rotate: -3 }}
           transition={{ type: "spring", stiffness: 110, damping: 20, delay: 0.18 }}
-          className="pointer-events-none absolute top-[32%] left-4 hidden w-60 rounded-2xl border border-border bg-card/95 p-4 text-left shadow-md xl:block 2xl:left-10"
+          className="pointer-events-none absolute top-[26%] left-4 hidden w-64 rounded-2xl border border-border bg-card/95 p-3.5 text-left shadow-md xl:block 2xl:left-10"
         >
           <div className="mb-2.5 flex items-center justify-between border-b border-border/70 pb-2">
             <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-foreground">
@@ -90,25 +91,24 @@ export function NodusHero({
               MyKad FAQ
             </span>
             <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[9px] font-semibold text-muted-foreground uppercase">
-              PDF
+              JPN · PDF
             </span>
           </div>
-          <p className="font-mono text-[11px] font-semibold text-primary">
-            # jpn-mykad-faq
-          </p>
-          <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+          <div className="mb-2.5 overflow-hidden rounded-lg border border-border/70 bg-muted/40">
+            <Image
+              src="/assets/MyKad.webp"
+              alt=""
+              width={1536}
+              height={1024}
+              className="h-24 w-full object-cover"
+              sizes="240px"
+            />
+          </div>
+          <p className="text-[11px] leading-relaxed text-muted-foreground">
             {ms
               ? "Pemohon berumur 18 tahun ke atas perlu memohon gantian MyKad…"
               : "Citizens aged 18 and above can apply for MyKad replacement at JPN…"}
           </p>
-          <div className="mt-3 flex flex-wrap gap-1.5">
-            <span className="rounded bg-accent px-1.5 py-0.5 font-mono text-[10px] font-medium text-accent-foreground">
-              #jpn
-            </span>
-            <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
-              #mykad
-            </span>
-          </div>
           <span className="absolute -right-3 -bottom-4 rounded-md bg-warning px-2 py-0.5 font-mono text-[10px] font-bold text-warning-foreground shadow-xs">
             {ms ? "rakyat" : "citizen"}
           </span>
@@ -147,13 +147,13 @@ export function NodusHero({
           </div>
         </motion.div>
 
-        {/* Floating Artifact 4: Top-right workspace window */}
+        {/* Floating Artifact 4: Top-right workspace + passport mockup window */}
         <motion.div
           aria-hidden="true"
           initial={reduced ? false : { opacity: 0, x: 24, rotate: 2.5 }}
           animate={{ opacity: 1, x: 0, rotate: 2.5 }}
           transition={{ type: "spring", stiffness: 110, damping: 20, delay: 0.16 }}
-          className="pointer-events-none absolute top-14 right-4 hidden w-72 overflow-hidden rounded-2xl border border-border bg-card/95 text-left shadow-md xl:block 2xl:right-10"
+          className="pointer-events-none absolute top-12 right-4 hidden w-72 overflow-hidden rounded-2xl border border-border bg-card/95 text-left shadow-md xl:block 2xl:right-10"
         >
           <div className="flex items-center justify-between border-b border-border/70 bg-muted/60 px-3.5 py-2">
             <div className="flex items-center gap-1.5">
@@ -168,7 +168,17 @@ export function NodusHero({
               ● CITED
             </span>
           </div>
-          <div className="space-y-2.5 p-4">
+          <div className="space-y-2.5 p-3.5">
+            <div className="overflow-hidden rounded-lg border border-border/70 bg-muted/40">
+              <Image
+                src="/assets/passport.webp"
+                alt=""
+                width={1536}
+                height={1024}
+                className="h-24 w-full object-cover"
+                sizes="260px"
+              />
+            </div>
             <p className="font-heading text-xs font-semibold text-foreground">
               {ms ? "Syarat kelayakan pasport?" : "Passport renewal requirements?"}
             </p>
@@ -177,7 +187,7 @@ export function NodusHero({
                 ? "Bawa MyKad asal dan pasport lama ke pejabat Imigresen atau mohon dalam talian [1]."
                 : "Bring your original MyKad and current passport or renew online via MyOnline Passport [1]."}
             </p>
-            <div className="flex items-center gap-2 pt-1 font-mono text-[10px] text-primary">
+            <div className="flex items-center gap-2 pt-0.5 font-mono text-[10px] text-primary">
               <ShieldCheck className="size-3.5" />
               <span>Imigresen FAQ · p. 4</span>
             </div>

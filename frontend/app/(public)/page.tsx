@@ -1,3 +1,4 @@
+import Image from "next/image"
 import { ArrowDown, ArrowRight, FileText } from "lucide-react"
 import { LocalizedLink as Link } from "@/components/i18n"
 import { getLocale } from "@/lib/i18n/server"
@@ -96,6 +97,38 @@ export default async function Home() {
               </div>
 
               <div id="the-solution" className={styles.solutionCard}>
+                <div className="grid grid-cols-3 gap-2.5 overflow-hidden rounded-xl border border-border/80 bg-muted/50 p-2.5">
+                  <div className="overflow-hidden rounded-lg border border-border/60 bg-card">
+                    <Image
+                      src="/assets/MyKad.webp"
+                      alt="MyKad document illustration"
+                      width={1536}
+                      height={1024}
+                      className="h-24 w-full object-cover"
+                      sizes="(max-width: 768px) 30vw, 180px"
+                    />
+                  </div>
+                  <div className="overflow-hidden rounded-lg border border-border/60 bg-card">
+                    <Image
+                      src="/assets/passport.webp"
+                      alt="Malaysian passport illustration"
+                      width={1536}
+                      height={1024}
+                      className="h-24 w-full object-cover"
+                      sizes="(max-width: 768px) 30vw, 180px"
+                    />
+                  </div>
+                  <div className="overflow-hidden rounded-lg border border-border/60 bg-card">
+                    <Image
+                      src="/assets/person.webp"
+                      alt="Malaysian citizen reading plain-language answers"
+                      width={680}
+                      height={1024}
+                      className="h-24 w-full object-cover object-top"
+                      sizes="(max-width: 768px) 30vw, 180px"
+                    />
+                  </div>
+                </div>
                 <div className="flex items-center gap-3">
                   <span className="inline-flex size-9 items-center justify-center rounded-lg bg-primary/10 text-primary">
                     <FileText aria-hidden="true" size={18} />
