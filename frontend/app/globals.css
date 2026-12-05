@@ -6,33 +6,33 @@
 @custom-variant dark (&:is(.dark *));
 
 :root {
-  --background: oklch(0.975 0.015 85);
-  --foreground: oklch(0.26 0.02 152);
+  --background: oklch(0.978 0.008 85);
+  --foreground: oklch(0.22 0.015 152);
 
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.26 0.02 152);
+  --card: oklch(0.996 0.003 85);
+  --card-foreground: oklch(0.22 0.015 152);
 
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.26 0.02 152);
+  --popover: oklch(0.996 0.003 85);
+  --popover-foreground: oklch(0.22 0.015 152);
 
-  --primary: oklch(0.42 0.1 152);
-  --primary-foreground: oklch(1 0 0);
+  --primary: oklch(0.4 0.09 152);
+  --primary-foreground: oklch(0.995 0 0);
 
-  --secondary: oklch(0.94 0.04 152);
-  --secondary-foreground: oklch(0.35 0.1 152);
+  --secondary: oklch(0.955 0.022 152);
+  --secondary-foreground: oklch(0.32 0.08 152);
 
-  --muted: oklch(0.94 0.015 85);
-  --muted-foreground: oklch(0.45 0.03 152);
+  --muted: oklch(0.95 0.008 85);
+  --muted-foreground: oklch(0.47 0.018 152);
 
-  --accent: oklch(0.94 0.04 152);
-  --accent-foreground: oklch(0.35 0.1 152);
+  --accent: oklch(0.955 0.022 152);
+  --accent-foreground: oklch(0.32 0.08 152);
 
-  --destructive: oklch(0.55 0.18 28);
+  --destructive: oklch(0.55 0.16 28);
   --destructive-foreground: oklch(1 0 0);
 
-  --border: oklch(0.9 0.015 85);
-  --input: oklch(0.88 0.02 152);
-  --ring: oklch(0.55 0.1 152);
+  --border: oklch(0.91 0.008 85);
+  --input: oklch(0.89 0.012 152);
+  --ring: oklch(0.52 0.09 152);
 
   --chart-1: oklch(0.55 0.13 152);
   --chart-2: oklch(0.42 0.1 152);
@@ -60,14 +60,14 @@
 
   --radius: 8px;
 
-  --shadow-2xs: 0 1px 2px hsl(0 0% 0% / 0.03);
-  --shadow-xs: 0 1px 2px hsl(0 0% 0% / 0.04);
-  --shadow-sm: 0 1px 2px hsl(0 0% 0% / 0.04), 0 1px 3px hsl(0 0% 0% / 0.04);
-  --shadow: 0 1px 3px hsl(0 0% 0% / 0.04), 0 2px 6px hsl(0 0% 0% / 0.04);
-  --shadow-md: 0 2px 4px hsl(0 0% 0% / 0.04), 0 4px 12px hsl(0 0% 0% / 0.04);
-  --shadow-lg: 0 4px 8px hsl(0 0% 0% / 0.04), 0 8px 24px hsl(0 0% 0% / 0.05);
-  --shadow-xl: 0 8px 16px hsl(0 0% 0% / 0.05), 0 16px 40px hsl(0 0% 0% / 0.06);
-  --shadow-2xl: 0 16px 32px hsl(0 0% 0% / 0.07);
+  --shadow-2xs: 0 1px 2px hsl(0 0% 0% / 0.02);
+  --shadow-xs: 0 1px 2px hsl(0 0% 0% / 0.025);
+  --shadow-sm: 0 1px 3px hsl(0 0% 0% / 0.03);
+  --shadow: 0 2px 8px hsl(0 0% 0% / 0.035);
+  --shadow-md: 0 4px 14px hsl(0 0% 0% / 0.04);
+  --shadow-lg: 0 8px 24px hsl(0 0% 0% / 0.045);
+  --shadow-xl: 0 12px 32px hsl(0 0% 0% / 0.05);
+  --shadow-2xl: 0 16px 40px hsl(0 0% 0% / 0.055);
 
   --tracking-normal: 0;
   --tracking-heading: 0;
