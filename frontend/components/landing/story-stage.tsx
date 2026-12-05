@@ -37,7 +37,7 @@ export function StoryStage({ language }: { language: "en" | "ms" | "zh" }) {
 
       <div className="grid items-start gap-8 lg:grid-cols-12 lg:gap-12">
         <div className="lg:col-span-6">
-          <div className="relative overflow-hidden rounded-2xl border border-border bg-secondary/40 p-6 shadow-[inset_0_1px_0_rgba(255,255,255,0.25)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] sm:p-8">
+          <div className="relative overflow-hidden rounded-2xl border border-border bg-muted/60 p-6 shadow-[inset_0_1px_0_rgba(255,255,255,0.25)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] sm:p-8">
             <div className="mb-5 flex items-center justify-between border-b border-border pb-4 font-mono text-xs">
               <span className="inline-flex items-center gap-2 font-semibold text-primary">
                 <FileText className="h-4 w-4" strokeWidth={1.75} />

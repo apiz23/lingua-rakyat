@@ -353,7 +353,7 @@ export default function AboutPage() {
           <PageIntro
             eyebrow={copy.badge}
             className={
-              "rounded-2xl border border-border bg-secondary/35 px-6 py-8 sm:px-8 sm:py-10 [&_h1]:font-[inherit] [&_h1]:text-4xl [&_h1]:font-normal [&_h1]:tracking-tight sm:[&_h1]:text-5xl [&_p]:font-sans " +
+              "rounded-2xl border border-border bg-muted/60 px-6 py-8 sm:px-8 sm:py-10 [&_h1]:font-[inherit] [&_h1]:text-4xl [&_h1]:font-normal [&_h1]:tracking-tight sm:[&_h1]:text-5xl [&_p]:font-sans " +
               editorialFont.className
             }
             title={copy.heading}

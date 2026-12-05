@@ -117,7 +117,7 @@ export function ExperienceNav({
 
         <nav
           aria-label={t("{value0} navigation", { value0: t(label) })}
-          className="order-3 flex w-full flex-wrap items-center justify-center gap-1 rounded-full border border-border/70 bg-secondary/45 p-1 text-sm sm:order-none sm:w-auto"
+          className="order-3 flex w-full flex-wrap items-center justify-center gap-1 rounded-full border border-border/70 bg-muted/70 p-1 text-sm sm:order-none sm:w-auto"
         >
           {!isPublicPortal ? (
             <span className="hidden px-2.5 text-[11px] font-semibold tracking-[0.14em] text-muted-foreground uppercase lg:inline">

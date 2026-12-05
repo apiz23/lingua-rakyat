@@ -58,7 +58,7 @@ export function BentoCapabilities({ language }: { language: "en" | "ms" | "zh" }
               : "md:col-span-5"
           const surfaceClass =
             index === 0
-              ? "bg-secondary/45"
+              ? "bg-muted/65"
               : "bg-card"
 
           return (

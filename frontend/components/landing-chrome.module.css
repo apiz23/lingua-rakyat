@@ -32,7 +32,7 @@
 
 .footer {
   border-top: 1px solid var(--border);
-  background: var(--secondary);
+  background: var(--muted);
   color: var(--foreground);
 }
 

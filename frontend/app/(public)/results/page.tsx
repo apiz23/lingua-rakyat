@@ -427,7 +427,7 @@ export default function ResultsPage() {
         title={copy.heading}
         description={copy.subtitle}
         className={
-          "mb-8 rounded-2xl border border-border bg-secondary/35 px-6 py-8 sm:px-8 sm:py-10 [&_h1]:font-[inherit] [&_h1]:text-4xl [&_h1]:font-normal [&_h1]:tracking-tight sm:[&_h1]:text-5xl [&_p]:font-sans " +
+          "mb-8 rounded-2xl border border-border bg-muted/60 px-6 py-8 sm:px-8 sm:py-10 [&_h1]:font-[inherit] [&_h1]:text-4xl [&_h1]:font-normal [&_h1]:tracking-tight sm:[&_h1]:text-5xl [&_p]:font-sans " +
           editorialFont.className
         }
       >
@@ -672,7 +672,7 @@ export default function ResultsPage() {
             key={sdg}
             className={cn(
               "rounded-2xl border border-border bg-card p-6 transition-colors hover:border-primary/40",
-              idx === 0 ? "lg:col-span-5 bg-secondary/40" : idx === 1 ? "lg:col-span-7" : "lg:col-span-12"
+              idx === 0 ? "lg:col-span-5 bg-muted/60" : idx === 1 ? "lg:col-span-7" : "lg:col-span-12"
             )}
           >
             <div className="mb-3 flex items-center gap-3">
@@ -692,7 +692,7 @@ export default function ResultsPage() {
         ))}
       </div>
 
-      <div className="mt-10 grid grid-cols-2 gap-6 rounded-2xl border border-border bg-secondary/35 px-6 py-8 sm:grid-cols-4">
+      <div className="mt-10 grid grid-cols-2 gap-6 rounded-2xl border border-border bg-muted/60 px-6 py-8 sm:grid-cols-4">
         {[
           { value: "33M+", label: copy.statMalaysians },
           { value: "3", label: copy.statLanguages },

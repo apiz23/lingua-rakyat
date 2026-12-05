@@ -118,7 +118,7 @@
   padding: clamp(1.25rem, 3vw, 2rem);
   border: 1px solid var(--border);
   border-radius: calc(var(--radius) * 2);
-  background: color-mix(in oklab, var(--secondary) 48%, var(--card));
+  background: color-mix(in oklab, var(--muted) 75%, var(--card));
   box-shadow: var(--shadow-lg);
   overflow: hidden;
 }
@@ -215,7 +215,7 @@
 .bandSurface {
   border-top: 1px solid var(--border);
   border-bottom: 1px solid var(--border);
-  background: color-mix(in oklab, var(--secondary) 35%, var(--background));
+  background: color-mix(in oklab, var(--muted) 65%, var(--background));
 }
 
 .sectionWrap {
@@ -430,7 +430,7 @@
   padding: clamp(2rem, 5vw, 3.5rem);
   border: 1px solid var(--border);
   border-radius: calc(var(--radius) * 1.75);
-  background: color-mix(in oklab, var(--secondary) 50%, var(--card));
+  background: color-mix(in oklab, var(--muted) 70%, var(--card));
 }
 
 .closingBanner h2 {
@@ -528,7 +528,7 @@
   padding: clamp(1.5rem, 3vw, 2.25rem);
   border: 1px solid var(--border);
   border-radius: calc(var(--radius) * 1.75);
-  background: color-mix(in oklab, var(--secondary) 45%, var(--card));
+  background: color-mix(in oklab, var(--muted) 70%, var(--card));
   box-shadow: var(--shadow-md);
   overflow: hidden;
 }
@@ -759,7 +759,7 @@
 }
 
 .sourcePage {
-  background: color-mix(in oklab, var(--secondary) 38%, var(--card));
+  background: color-mix(in oklab, var(--muted) 65%, var(--card));
 }
 
 .previewHeader {
