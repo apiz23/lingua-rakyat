@@ -695,6 +695,9 @@ def test_vector_index_verification_checks_count_and_sample_metadata(monkeypatch)
     monkeypatch.setattr(rag, "_get_index", lambda: Index({"doc_id": "doc-1", "revision": 2}, count=1))
     assert not rag.verify_revision_index(namespace, 3, ["chunk-1"], "doc-1", 2)
 
+    monkeypatch.setattr(rag, "_get_index", lambda: Index({"doc_id": "doc-1", "revision": 2}, count=4))
+    assert not rag.verify_revision_index(namespace, 3, ["chunk-1"], "doc-1", 2)
+
     monkeypatch.setattr(rag, "_get_index", lambda: Index())
     assert not rag.verify_revision_index(namespace, 3, ["chunk-1"], "doc-1", 2)
 

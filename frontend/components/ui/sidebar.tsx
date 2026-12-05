@@ -40,7 +40,7 @@ type SidebarContextProps = {
   setOpenMobile: (open: boolean) => void
   isMobile: boolean
   returnFocusRef: React.RefObject<HTMLElement | null>
-  toggleSidebar: () => void
+  toggleSidebar: (trigger?: HTMLElement) => void
 }
 
 const SidebarContext = React.createContext<SidebarContextProps | null>(null)
@@ -88,9 +88,11 @@ function SidebarProvider({
 
   const returnFocusRef = React.useRef<HTMLElement | null>(null)
 
-  const toggleSidebar = React.useCallback(() => {
-    if (isMobile && !openMobile)
-      returnFocusRef.current = document.activeElement as HTMLElement
+  const toggleSidebar = React.useCallback((trigger?: HTMLElement) => {
+    if (isMobile && !openMobile) {
+      const activeElement = document.activeElement
+      returnFocusRef.current = trigger ?? (activeElement instanceof HTMLElement ? activeElement : null)
+    }
     return isMobile ? setOpenMobile((open) => !open) : setOpen((open) => !open)
   }, [isMobile, openMobile, setOpen, setOpenMobile])
 
@@ -285,7 +287,7 @@ function SidebarTrigger({
       className={cn(className)}
       onClick={(event) => {
         onClick?.(event)
-        toggleSidebar()
+        toggleSidebar(event.currentTarget)
       }}
       {...props}
     >
@@ -308,7 +310,7 @@ function SidebarRail({ className, ...props }: React.ComponentProps<"button">) {
       data-slot="sidebar-rail"
       aria-label={t("Toggle Sidebar")}
       tabIndex={-1}
-      onClick={toggleSidebar}
+      onClick={(event) => toggleSidebar(event.currentTarget)}
       title={t("Toggle Sidebar")}
       className={cn(
         "absolute inset-y-0 z-20 hidden w-4 transition-all ease-linear group-data-[side=left]:-right-4 group-data-[side=right]:left-0 after:absolute after:inset-y-0 after:start-1/2 after:w-[2px] hover:after:bg-sidebar-border sm:flex ltr:-translate-x-1/2 rtl:-translate-x-1/2",

@@ -50,9 +50,9 @@ def run_once(client, identity: str) -> bool:
     _emit("job_claimed", job_id=job["id"], worker_id=identity, attempt=job.get("attempts"))
     try:
         if job.get("job_type") == "discovery":
-            service.run_discovery(client, job["id"], claimed=True)
+            service.run_discovery(client, job["id"], claim=job)
         else:
-            service.run_ingest(client, job["id"], claimed=True)
+            service.run_ingest(client, job["id"], claim=job)
     except Exception as exc:
 
         _emit("job_execution_error", job_id=job["id"], worker_id=identity, error_type=type(exc).__name__)

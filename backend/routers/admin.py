@@ -189,7 +189,7 @@ async def upload_document(
         raise HTTPException(status_code=400, detail="No file provided")
     if not file.filename.lower().endswith(".pdf"):
         raise HTTPException(status_code=400, detail="Only PDF files are supported")
-    content = await file.read()
+    content = await file.read(MAX_UPLOAD_BYTES + 1)
     if len(content) > MAX_UPLOAD_BYTES:
         raise HTTPException(status_code=413, detail="File too large. Maximum 5 MB.")
     if not content.startswith(PDF_MAGIC):

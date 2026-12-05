@@ -12,10 +12,12 @@ import logging
 import os
 import re
 import tempfile
+import threading
 import uuid
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from typing import Any, Mapping, Optional
+from typing import Any, Iterator, Mapping, Optional
 
 from utils import admin_service
 from utils.ingestion import security
@@ -40,7 +42,6 @@ JOBS_TABLE = "ingestion_jobs"
 CHECKPOINTS_TABLE = "source_discovery_checkpoints"
 MAX_ATTEMPTS = 3
 STALE_JOB_MINUTES = 15
-_job_workers: dict[str, str] = {}
 
 
 class IngestionUnavailable(RuntimeError):
@@ -359,7 +360,7 @@ def claim_next_job(client: Any, worker_id: str, lease_seconds: int = 1800) -> Op
         rows = _update(
             client,
             JOBS_TABLE,
-            {"id": job.get("id"), "status": "queued"},
+            {"id": job.get("id"), "status": "queued", "attempts": job.get("attempts")},
             {
                 "status": "running",
                 "stage": "starting",
@@ -373,7 +374,6 @@ def claim_next_job(client: Any, worker_id: str, lease_seconds: int = 1800) -> Op
             },
         )
         if rows:
-            _bind_worker(rows[0])
             return _job_view(rows[0])
     return None
 
@@ -610,11 +610,13 @@ def cancel_job(client: Any, actor: Any, job_id: str) -> dict[str, Any]:
 
 def _claim_job(client: Any, job_id: str) -> Optional[dict[str, Any]]:
     existing = next((row for row in _read(client, JOBS_TABLE) if str(row.get("id")) == job_id), None)
-    attempts = int((existing or {}).get("attempts") or 0) + 1
+    if existing is None:
+        return None
+    attempts = int(existing.get("attempts") or 0) + 1
     rows = _update(
         client,
         JOBS_TABLE,
-        {"id": job_id, "status": "queued"},
+        {"id": job_id, "status": "queued", "attempts": existing.get("attempts")},
         {
             "status": "running",
             "stage": "starting",
@@ -628,42 +630,127 @@ def _claim_job(client: Any, job_id: str) -> Optional[dict[str, Any]]:
         },
     )
     if rows:
-        _bind_worker(rows[0])
         return rows[0]
     return None
 
 
-def _bind_worker(job: Mapping[str, Any]) -> None:
-    if job.get("id"):
-        _job_workers[str(job.get("id"))] = str(job.get("worker_id") or "")
+class JobLeaseLost(RuntimeError):
+    """The claimed attempt can no longer update the job."""
 
 
-def _worker_for(job_id: str) -> Optional[str]:
-    return _job_workers.get(job_id)
+_HEARTBEAT_INTERVAL_SECONDS = float(os.getenv("INGESTION_HEARTBEAT_INTERVAL_SECONDS", "60"))
+_GUARDS_LOCK = threading.Lock()
+_JOB_LEASE_GUARDS: dict[int, tuple[threading.Lock, threading.Event]] = {}
 
 
-def _job_progress(client: Any, job_id: str, stage: str, progress: int) -> bool:
-    filters: dict[str, Any] = {"id": job_id, "status": "running"}
-    worker = _worker_for(job_id)
-    if worker:
-        filters["worker_id"] = worker
-    try:
-        rows = _update(
-            client,
-            JOBS_TABLE,
-            filters,
-            {
-                "stage": stage,
-                "progress": progress,
-                "heartbeat_at": _iso(),
-                "lease_expires_at": (_now() + timedelta(minutes=30)).isoformat(),
-                "updated_at": _iso(),
-            },
+def _lease_guard(job: Mapping[str, Any]) -> tuple[Optional[threading.Lock], Optional[threading.Event]]:
+    with _GUARDS_LOCK:
+        return _JOB_LEASE_GUARDS.get(id(job), (None, None))
+
+
+def _renew_lease(
+    client: Any,
+    job: dict[str, Any],
+    *,
+    extra_fields: Optional[Mapping[str, Any]] = None,
+) -> None:
+    lock, lost_event = _lease_guard(job)
+    if lost_event is not None and lost_event.is_set():
+        raise JobLeaseLost
+
+    def _do_renew() -> None:
+        if lost_event is not None and lost_event.is_set():
+            raise JobLeaseLost
+        expires = _normalize_date(str(job.get("lease_expires_at") or ""))
+        now = _now()
+        if expires is None or expires <= now:
+            if lost_event is not None:
+                lost_event.set()
+            raise JobLeaseLost
+        renewal = (now + timedelta(minutes=30)).isoformat()
+        payload: dict[str, Any] = {
+            "heartbeat_at": now.isoformat(),
+            "lease_expires_at": renewal,
+            "updated_at": now.isoformat(),
+        }
+        if extra_fields:
+            payload.update(extra_fields)
+        try:
+            rows = _update(
+                client,
+                JOBS_TABLE,
+                {**_owned_filters(job), "lease_expires_at": job["lease_expires_at"]},
+                payload,
+            )
+        except IngestionUnavailable as exc:
+            if lost_event is not None:
+                lost_event.set()
+            raise JobLeaseLost from exc
+        if not rows:
+            if lost_event is not None:
+                lost_event.set()
+            raise JobLeaseLost
+        job["lease_expires_at"] = rows[0]["lease_expires_at"]
+
+    if lock is not None:
+        with lock:
+            _do_renew()
+    else:
+        _do_renew()
+
+
+def _ensure_lease_held(client: Any, job: dict[str, Any]) -> None:
+    """Verify and renew the worker lease before performing external writes."""
+    _renew_lease(client, job)
+
+
+@contextmanager
+def _lease_heartbeat(
+    client: Any,
+    job: dict[str, Any],
+    *,
+    interval_seconds: Optional[float] = None,
+) -> Iterator[None]:
+    """Keep the job lease alive in the background during long synchronous stages."""
+    interval = _HEARTBEAT_INTERVAL_SECONDS if interval_seconds is None else interval_seconds
+    lock = threading.Lock()
+    lost_event = threading.Event()
+    stop_event = threading.Event()
+    with _GUARDS_LOCK:
+        _JOB_LEASE_GUARDS[id(job)] = (lock, lost_event)
+
+    thread: Optional[threading.Thread] = None
+    if interval > 0:
+        def _beat() -> None:
+            while not stop_event.wait(interval):
+                try:
+                    _renew_lease(client, job)
+                except JobLeaseLost:
+                    lost_event.set()
+                    return
+                except Exception:
+                    lost_event.set()
+                    return
+
+        thread = threading.Thread(
+            target=_beat,
+            name=f"ingestion-heartbeat-{job.get('id', 'unknown')}",
+            daemon=True,
         )
-        return bool(rows)
-    except IngestionUnavailable:
-        logger.warning("[Ingestion] Could not update job progress for %s", job_id)
-        return False
+        thread.start()
+
+    try:
+        yield
+    finally:
+        stop_event.set()
+        if thread is not None:
+            thread.join(timeout=1.0)
+        with _GUARDS_LOCK:
+            _JOB_LEASE_GUARDS.pop(id(job), None)
+
+
+def _job_progress(client: Any, job: dict[str, Any], stage: str, progress: int) -> None:
+    _renew_lease(client, job, extra_fields={"stage": stage, "progress": progress})
 
 
 def _cancel_requested(client: Any, job_id: str) -> bool:
@@ -675,11 +762,11 @@ def _cancel_requested(client: Any, job_id: str) -> bool:
     return bool(job and job.get("cancel_requested"))
 
 
-def _mark_cancelled(client: Any, job_id: str) -> None:
+def _mark_cancelled(client: Any, job: Mapping[str, Any]) -> None:
     _update(
         client,
         JOBS_TABLE,
-        _owned_filters(job_id),
+        _owned_filters(job),
         {
             "status": "cancelled",
             "stage": "cancelled",
@@ -691,19 +778,20 @@ def _mark_cancelled(client: Any, job_id: str) -> None:
     )
 
 
-def _owned_filters(job_id: str) -> dict[str, Any]:
-    filters: dict[str, Any] = {"id": job_id, "status": "running"}
-    worker = _worker_for(job_id)
-    if worker:
-        filters["worker_id"] = worker
-    return filters
+def _owned_filters(job: Mapping[str, Any]) -> dict[str, Any]:
+    return {
+        "id": job["id"],
+        "status": "running",
+        "worker_id": job["worker_id"],
+        "attempts": job["attempts"],
+    }
 
 
-def _finish_job(client: Any, job_id: str, details: Mapping[str, Any], *, stage: str = "completed") -> bool:
+def _finish_job(client: Any, job: Mapping[str, Any], details: Mapping[str, Any], *, stage: str = "completed") -> bool:
     rows = _update(
         client,
         JOBS_TABLE,
-        _owned_filters(job_id),
+        _owned_filters(job),
         {
             "status": "completed",
             "stage": stage,
@@ -720,13 +808,13 @@ def _finish_job(client: Any, job_id: str, details: Mapping[str, Any], *, stage: 
 
 
 def _fail_job(
-    client: Any, job_id: str, message: str, *, stage: str = "failed", failure_class: str = "transient"
+    client: Any, job: Mapping[str, Any], message: str, *, stage: str = "failed", failure_class: str = "transient"
 ) -> bool:
     safe = message[:500] if message else "Ingestion failed"
     rows = _update(
         client,
         JOBS_TABLE,
-        _owned_filters(job_id),
+        _owned_filters(job),
         {
             "status": "failed",
             "stage": stage,
@@ -749,90 +837,90 @@ def _fetch_document(url: str, source: Mapping[str, Any]):
     return security.fetch_document(url, source)
 
 
-def run_discovery(client: Any, job_id: str, *, claimed: bool = False) -> None:
-    if claimed:
-        job = next((row for row in _read(client, JOBS_TABLE) if str(row.get("id")) == job_id), None)
-    else:
-        job = _claim_job(client, job_id)
+def run_discovery(client: Any, job_id: str, *, claim: Optional[Mapping[str, Any]] = None) -> None:
+    job = dict(claim) if claim is not None else _claim_job(client, job_id)
     if job is None:
         return
-    _bind_worker(job)
     if job.get("cancel_requested"):
-        _mark_cancelled(client, job_id)
+        _mark_cancelled(client, job)
         return
     source_id = str(job.get("source_id") or "")
     try:
-        source = _source(client, source_id)
-        require_verified_source(source)
-        connector = connector_for(source)
-        _job_progress(client, job_id, "discovering", 20)
-        documents = connector.discover_documents(
-            source, lambda url: _fetch_listing(url, source)
-        )
-        if _cancel_requested(client, job_id):
-            _mark_cancelled(client, job_id)
-            return
-        _job_progress(client, job_id, "registering_candidates", 70)
-        existing = _read(client, CANDIDATES_TABLE)
-        by_url = {
-            (row.get("source_id"), row.get("canonical_url")): row for row in existing
-        }
-        created = 0
-        for document in documents:
-            key = (document.source_id, document.source_url)
-            current = by_url.get(key)
-            payload = {
-                "source_id": document.source_id,
-                "external_id": document.external_id or None,
-                "source_url": document.source_url,
-                "canonical_url": document.source_url,
-                "title": document.title,
-                "issuing_organization": source.get("issuing_organization"),
-                "document_type": document.document_type,
-                "language": document.language or None,
-                "publication_date": document.publication_date or None,
-                "last_updated_at": document.last_updated_at or None,
-                "discovery_evidence": dict(document.evidence),
+        with _lease_heartbeat(client, job):
+            source = _source(client, source_id)
+            require_verified_source(source)
+            connector = connector_for(source)
+            _job_progress(client, job, "discovering", 20)
+            documents = connector.discover_documents(
+                source, lambda url: _fetch_listing(url, source)
+            )
+            if _cancel_requested(client, job_id):
+                _mark_cancelled(client, job)
+                return
+            _job_progress(client, job, "registering_candidates", 70)
+            existing = _read(client, CANDIDATES_TABLE)
+            by_url = {
+                (row.get("source_id"), row.get("canonical_url")): row for row in existing
+            }
+            created = 0
+            for document in documents:
+                _ensure_lease_held(client, job)
+                key = (document.source_id, document.source_url)
+                current = by_url.get(key)
+                payload = {
+                    "source_id": document.source_id,
+                    "external_id": document.external_id or None,
+                    "source_url": document.source_url,
+                    "canonical_url": document.source_url,
+                    "title": document.title,
+                    "issuing_organization": source.get("issuing_organization"),
+                    "document_type": document.document_type,
+                    "language": document.language or None,
+                    "publication_date": document.publication_date or None,
+                    "last_updated_at": document.last_updated_at or None,
+                    "discovery_evidence": dict(document.evidence),
+                    "updated_at": _iso(),
+                }
+                if current:
+
+                    if current.get("status") in {"discovered", "failed", "duplicate_review"}:
+                        _update(client, CANDIDATES_TABLE, {"id": current.get("id")}, payload)
+                else:
+                    payload.update(
+                        {
+                            "id": str(uuid.uuid4()),
+                            "status": "discovered",
+                            "discovered_at": _iso(),
+                            "created_at": _iso(),
+                        }
+                    )
+                    created += 1
+                    by_url[key] = _insert(client, CANDIDATES_TABLE, payload)
+            checkpoints = _read(client, CHECKPOINTS_TABLE)
+            checkpoint = next((row for row in checkpoints if row.get("source_id") == source_id), None)
+            checkpoint_payload = {
+                "source_id": source_id,
+                "last_discovered_at": _iso(),
+                "last_success_at": _iso(),
+                "last_error": None,
                 "updated_at": _iso(),
             }
-            if current:
-
-                if current.get("status") in {"discovered", "failed", "duplicate_review"}:
-                    _update(client, CANDIDATES_TABLE, {"id": current.get("id")}, payload)
+            if checkpoint:
+                _update(client, CHECKPOINTS_TABLE, {"source_id": source_id}, checkpoint_payload)
             else:
-                payload.update(
-                    {
-                        "id": str(uuid.uuid4()),
-                        "status": "discovered",
-                        "discovered_at": _iso(),
-                        "created_at": _iso(),
-                    }
-                )
-                created += 1
-                _insert(client, CANDIDATES_TABLE, payload)
-        checkpoints = _read(client, CHECKPOINTS_TABLE)
-        checkpoint = next((row for row in checkpoints if row.get("source_id") == source_id), None)
-        checkpoint_payload = {
-            "source_id": source_id,
-            "last_discovered_at": _iso(),
-            "last_success_at": _iso(),
-            "last_error": None,
-            "updated_at": _iso(),
-        }
-        if checkpoint:
-            _update(client, CHECKPOINTS_TABLE, {"source_id": source_id}, checkpoint_payload)
-        else:
-            _insert(client, CHECKPOINTS_TABLE, checkpoint_payload)
-        _finish_job(
-            client,
-            job_id,
-            {"discovered": len(documents), "new_candidates": created},
-            stage="discovery_complete",
-        )
-        logger.info("[Ingestion] Discovery %s found %d documents", source_id, len(documents))
+                _insert(client, CHECKPOINTS_TABLE, checkpoint_payload)
+            _finish_job(
+                client,
+                job,
+                {"discovered": len(documents), "new_candidates": created},
+                stage="discovery_complete",
+            )
+            logger.info("[Ingestion] Discovery %s found %d documents", source_id, len(documents))
+    except JobLeaseLost:
+        logger.warning("[Ingestion] Lost discovery lease for %s", job_id)
     except Exception as exc:
-        _fail_job(client, job_id, _safe_error(exc), failure_class=_failure_class(exc))
-        _record_checkpoint_error(client, source_id, _safe_error(exc))
+        if _fail_job(client, job, _safe_error(exc), failure_class=_failure_class(exc)):
+            _record_checkpoint_error(client, source_id, _safe_error(exc))
         logger.warning("[Ingestion] Discovery failed for %s: %s", source_id, type(exc).__name__)
 
 
@@ -1064,11 +1152,12 @@ def _register_new_document(
     extraction: ExtractionResult,
     checksum: str,
     filename: str,
-    actor: Any,
+    job: dict[str, Any],
 ) -> tuple[str, int]:
     document_id = str(uuid.uuid4())
     storage_path = f"{document_id}/revision-1-{filename}"
     _upload_pdf(client, storage_path, content)
+    _job_progress(client, job, "registering_draft", 75)
     payload = _base_document_payload(
         document_id=document_id,
         candidate=candidate,
@@ -1077,7 +1166,7 @@ def _register_new_document(
         checksum=checksum,
         storage_path=storage_path,
         filename=filename,
-        actor=actor,
+        actor=_job_actor(job),
     )
     payload["size_bytes"] = len(content)
     _insert(client, documents_table(), payload)
@@ -1129,9 +1218,13 @@ def _register_new_document(
         )
         return document_id, 0
 
+    _ensure_lease_held(client, job)
     try:
         indexed = _index_document(document_id, 1, str(source.get("source_id") or ""), content, filename)
+    except JobLeaseLost:
+        raise
     except Exception as exc:
+        _job_progress(client, job, "index_failed", 85)
         _update(
             client,
             documents_table(),
@@ -1145,6 +1238,7 @@ def _register_new_document(
             {"indexing_status": "failed", "index_error": _safe_error(exc)},
         )
         raise
+    _job_progress(client, job, "registering_index", 90)
     chunks = int(indexed.get("chunk_count") or 0)
     if chunks <= 0:
         _update(
@@ -1193,10 +1287,12 @@ def _register_new_revision(
     extraction: ExtractionResult,
     checksum: str,
     filename: str,
+    job: dict[str, Any],
 ) -> int:
     revision_no = max((int(rev.get("revision") or 0) for rev in revisions), default=0) + 1
     storage_path = f"{document_id}/revision-{revision_no}-{filename}"
     _upload_pdf(client, storage_path, content)
+    _job_progress(client, job, "registering_draft", 75)
     _insert(
         client,
         revisions_table(),
@@ -1234,11 +1330,15 @@ def _register_new_revision(
 
 
 
+    _ensure_lease_held(client, job)
     try:
         indexed = _index_document(
             document_id, revision_no, str(source.get("source_id") or ""), content, filename
         )
+    except JobLeaseLost:
+        raise
     except Exception as exc:
+        _job_progress(client, job, "index_failed", 85)
         _update(
             client,
             revisions_table(),
@@ -1246,6 +1346,7 @@ def _register_new_revision(
             {"indexing_status": "failed", "index_error": _safe_error(exc)},
         )
         raise
+    _job_progress(client, job, "registering_index", 90)
     chunks = int(indexed.get("chunk_count") or 0)
     if chunks <= 0:
         _update(
@@ -1278,102 +1379,137 @@ def _store_download(content: bytes, max_bytes: int) -> None:
         raise IngestionValidationError("Downloaded file is not a PDF")
 
 
-def run_ingest(client: Any, job_id: str, *, claimed: bool = False) -> None:
-    if claimed:
-        job = next((row for row in _read(client, JOBS_TABLE) if str(row.get("id")) == job_id), None)
-    else:
-        job = _claim_job(client, job_id)
+def run_ingest(client: Any, job_id: str, *, claim: Optional[Mapping[str, Any]] = None) -> None:
+    job = dict(claim) if claim is not None else _claim_job(client, job_id)
     if job is None:
         return
-    _bind_worker(job)
     if job.get("cancel_requested"):
-        _mark_cancelled(client, job_id)
+        _mark_cancelled(client, job)
         return
     candidate_id = job.get("candidate_id")
     document_id_job = job.get("document_id")
     try:
-        if candidate_id:
-            candidate = next(
-                (row for row in _read(client, CANDIDATES_TABLE) if str(row.get("id")) == str(candidate_id)),
-                None,
-            )
-            if candidate is None:
-                raise IngestionNotFound("Candidate not found")
-            source = _source(client, str(candidate.get("source_id")))
-            require_verified_source(source)
-            _job_progress(client, job_id, "downloading", 15)
-            result = _fetch_document(str(candidate.get("source_url")), source)
-            _store_download(result.content, security.MAX_DOCUMENT_BYTES)
-            checksum = hashlib.sha256(result.content).hexdigest()
-            _job_progress(client, job_id, "extracting", 35)
-            extraction = _extract_or_fail(result.content)
-            if _cancel_requested(client, job_id):
-                _mark_cancelled(client, job_id)
-                return
-            filename = _safe_filename(str(candidate.get("title") or ""), str(candidate.get("source_url")))
-            _job_progress(client, job_id, "deduplicating", 55)
-            decision = classify_duplicate(
-                candidate,
-                checksum,
-                _documents(client),
-                _revisions(client),
-                title=str(candidate.get("title") or extraction.title),
-                publication_date=str(candidate.get("publication_date") or ""),
-            )
-            details: dict[str, Any] = {
-                "duplicate_class": decision.kind,
-                "checksum": checksum,
-                "page_count": extraction.page_count,
-                "ocr_required": extraction.ocr_required,
-            }
-            if decision.kind == "unchanged":
-                _update(
-                    client,
-                    CANDIDATES_TABLE,
-                    {"id": candidate_id},
-                    {
-                        "status": "unchanged",
-                        "duplicate_class": "unchanged",
-                        "checksum": checksum,
-                        "document_id": decision.document_id,
-                        "extraction_status": extraction.extraction_status,
-                        "page_count": extraction.page_count,
-                        "ocr_required": extraction.ocr_required,
-                        "updated_at": _iso(),
-                    },
+        with _lease_heartbeat(client, job):
+            if candidate_id:
+                candidate = next(
+                    (row for row in _read(client, CANDIDATES_TABLE) if str(row.get("id")) == str(candidate_id)),
+                    None,
                 )
-                _finish_job(client, job_id, details, stage="unchanged")
-                return
-            if decision.kind == "duplicate_review":
-                _update(
-                    client,
-                    CANDIDATES_TABLE,
-                    {"id": candidate_id},
-                    {
-                        "status": "duplicate_review",
-                        "duplicate_class": decision.kind,
-                        "checksum": checksum,
-                        "document_id": decision.document_id,
-                        "extraction_status": extraction.extraction_status,
-                        "page_count": extraction.page_count,
-                        "updated_at": _iso(),
-                    },
-                )
-                _finish_job(client, job_id, details, stage="duplicate_review")
-                return
-
-            if decision.kind == "new_revision" and decision.document_id:
-                _job_progress(client, job_id, "storing_revision", 70)
-                revision = _register_new_revision(
-                    client,
+                if candidate is None:
+                    raise IngestionNotFound("Candidate not found")
+                source = _source(client, str(candidate.get("source_id")))
+                require_verified_source(source)
+                _job_progress(client, job, "downloading", 15)
+                result = _fetch_document(str(candidate.get("source_url")), source)
+                _store_download(result.content, security.MAX_DOCUMENT_BYTES)
+                checksum = hashlib.sha256(result.content).hexdigest()
+                _job_progress(client, job, "extracting", 35)
+                extraction = _extract_or_fail(result.content)
+                if _cancel_requested(client, job_id):
+                    _mark_cancelled(client, job)
+                    return
+                filename = _safe_filename(str(candidate.get("title") or ""), str(candidate.get("source_url")))
+                _job_progress(client, job, "deduplicating", 55)
+                decision = classify_duplicate(
                     candidate,
-                    source,
-                    decision.document_id,
-                    _revisions(client),
-                    result.content,
-                    extraction,
                     checksum,
-                    filename,
+                    _documents(client),
+                    _revisions(client),
+                    title=str(candidate.get("title") or extraction.title),
+                    publication_date=str(candidate.get("publication_date") or ""),
+                )
+                _job_progress(client, job, "recording_duplicate_check", 65)
+                details: dict[str, Any] = {
+                    "duplicate_class": decision.kind,
+                    "checksum": checksum,
+                    "page_count": extraction.page_count,
+                    "ocr_required": extraction.ocr_required,
+                }
+                if decision.kind == "unchanged":
+                    _update(
+                        client,
+                        CANDIDATES_TABLE,
+                        {"id": candidate_id},
+                        {
+                            "status": "unchanged",
+                            "duplicate_class": "unchanged",
+                            "checksum": checksum,
+                            "document_id": decision.document_id,
+                            "extraction_status": extraction.extraction_status,
+                            "page_count": extraction.page_count,
+                            "ocr_required": extraction.ocr_required,
+                            "updated_at": _iso(),
+                        },
+                    )
+                    _finish_job(client, job, details, stage="unchanged")
+                    return
+                if decision.kind == "duplicate_review":
+                    _update(
+                        client,
+                        CANDIDATES_TABLE,
+                        {"id": candidate_id},
+                        {
+                            "status": "duplicate_review",
+                            "duplicate_class": decision.kind,
+                            "checksum": checksum,
+                            "document_id": decision.document_id,
+                            "extraction_status": extraction.extraction_status,
+                            "page_count": extraction.page_count,
+                            "updated_at": _iso(),
+                        },
+                    )
+                    _finish_job(client, job, details, stage="duplicate_review")
+                    return
+
+                if decision.kind == "new_revision" and decision.document_id:
+                    _job_progress(client, job, "storing_revision", 70)
+                    revision = _register_new_revision(
+                        client,
+                        candidate,
+                        source,
+                        decision.document_id,
+                        _revisions(client),
+                        result.content,
+                        extraction,
+                        checksum,
+                        filename,
+                        job,
+                    )
+                    _update(
+                        client,
+                        CANDIDATES_TABLE,
+                        {"id": candidate_id},
+                        {
+                            "status": "ocr_required" if extraction.ocr_required else "ingested",
+                            "duplicate_class": "new_revision",
+                            "checksum": checksum,
+                            "document_id": decision.document_id,
+                            "revision": revision,
+                            "extraction_status": extraction.extraction_status,
+                            "page_count": extraction.page_count,
+                            "ocr_required": extraction.ocr_required,
+                            "updated_at": _iso(),
+                        },
+                    )
+                    admin_service.audit(
+                        client,
+                        _job_actor(job),
+                        action="document.revision_ingest",
+                        target_type="document",
+                        target_id=decision.document_id,
+                        details={"revision": revision, "candidate_id": str(candidate_id)},
+                    )
+                    _finish_job(
+                        client,
+                        job,
+                        {**details, "revision": revision},
+                        stage="ocr_required" if extraction.ocr_required else "review_required",
+                    )
+                    return
+
+                _job_progress(client, job, "registering", 70)
+                document_id, chunks = _register_new_document(
+                    client, candidate, source, result.content, extraction, checksum, filename, job
                 )
                 _update(
                     client,
@@ -1381,10 +1517,10 @@ def run_ingest(client: Any, job_id: str, *, claimed: bool = False) -> None:
                     {"id": candidate_id},
                     {
                         "status": "ocr_required" if extraction.ocr_required else "ingested",
-                        "duplicate_class": "new_revision",
+                        "duplicate_class": "new",
                         "checksum": checksum,
-                        "document_id": decision.document_id,
-                        "revision": revision,
+                        "document_id": document_id,
+                        "revision": 1,
                         "extraction_status": extraction.extraction_status,
                         "page_count": extraction.page_count,
                         "ocr_required": extraction.ocr_required,
@@ -1394,134 +1530,105 @@ def run_ingest(client: Any, job_id: str, *, claimed: bool = False) -> None:
                 admin_service.audit(
                     client,
                     _job_actor(job),
-                    action="document.revision_ingest",
+                    action="document.ingest",
                     target_type="document",
-                    target_id=decision.document_id,
-                    details={"revision": revision, "candidate_id": str(candidate_id)},
+                    target_id=document_id,
+                    details={
+                        "candidate_id": str(candidate_id),
+                        "source_id": source.get("source_id"),
+                        "chunks": chunks,
+                        "ocr_required": extraction.ocr_required,
+                    },
                 )
                 _finish_job(
                     client,
-                    job_id,
-                    {**details, "revision": revision},
-                    stage="ocr_required" if extraction.ocr_required else "review_required",
+                    job,
+                    {**details, "document_id": document_id, "chunks": chunks},
+                    stage="ocr_required" if extraction.ocr_required else "review_ready",
                 )
                 return
 
-            _job_progress(client, job_id, "registering", 70)
-            document_id, chunks = _register_new_document(
-                client, candidate, source, result.content, extraction, checksum, filename, _job_actor(job)
+
+            document = next(
+                (doc for doc in _documents(client) if str(doc.get("id")) == str(document_id_job)),
+                None,
             )
+            if document is None:
+                raise IngestionNotFound("Document not found")
+            if document.get("publication_status") == "published":
+                raise IngestionConflict("Published documents are not reprocessed in place")
+            storage_path = document.get("storage_path")
+            if not storage_path:
+                raise IngestionValidationError("Document has no stored file")
+            _job_progress(client, job, "downloading", 20)
+            try:
+                content = client.storage.from_(_bucket()).download(str(storage_path))
+            except Exception as exc:
+                raise IngestionUnavailable("Could not read the stored document") from exc
+            _store_download(content, security.MAX_DOCUMENT_BYTES)
+            extraction = _extract_or_fail(content)
+            _job_progress(client, job, "indexing", 55)
+            if extraction.ocr_required:
+                _update(
+                    client,
+                    documents_table(),
+                    {"id": str(document_id_job)},
+                    {"status": "processing", "extraction_status": "ocr_required", "ocr_required": True},
+                )
+                _finish_job(client, job, {"ocr_required": True}, stage="ocr_required")
+                return
+            revision_no = int(document.get("current_revision") or document.get("document_version") or 1)
+            _ensure_lease_held(client, job)
+            indexed = _index_document(
+                str(document_id_job),
+                revision_no,
+                str(document.get("source_id") or ""),
+                content,
+                str(document.get("name") or "document"),
+            )
+            chunks = int(indexed.get("chunk_count") or 0)
+            _job_progress(client, job, "registering_index", 90)
             _update(
                 client,
-                CANDIDATES_TABLE,
-                {"id": candidate_id},
+                revisions_table(),
+                {"document_id": str(document_id_job), "revision": revision_no},
                 {
-                    "status": "ocr_required" if extraction.ocr_required else "ingested",
-                    "duplicate_class": "new",
-                    "checksum": checksum,
-                    "document_id": document_id,
-                    "revision": 1,
-                    "extraction_status": extraction.extraction_status,
-                    "page_count": extraction.page_count,
-                    "ocr_required": extraction.ocr_required,
-                    "updated_at": _iso(),
+                    "indexing_status": "indexed",
+                    "indexed_at": indexed.get("indexed_at") or _iso(),
+                    "chunk_count": chunks,
+                    "index_namespace": indexed.get("namespace"),
+                    "verification_chunk_ids": list(indexed.get("sample_chunk_ids") or []),
+                    "index_error": None,
                 },
             )
-            admin_service.audit(
-                client,
-                _job_actor(job),
-                action="document.ingest",
-                target_type="document",
-                target_id=document_id,
-                details={
-                    "candidate_id": str(candidate_id),
-                    "source_id": source.get("source_id"),
-                    "chunks": chunks,
-                    "ocr_required": extraction.ocr_required,
-                },
-            )
-            _finish_job(
-                client,
-                job_id,
-                {**details, "document_id": document_id, "chunks": chunks},
-                stage="ocr_required" if extraction.ocr_required else "review_ready",
-            )
-            return
-
-
-        document = next(
-            (doc for doc in _documents(client) if str(doc.get("id")) == str(document_id_job)),
-            None,
-        )
-        if document is None:
-            raise IngestionNotFound("Document not found")
-        if document.get("publication_status") == "published":
-            raise IngestionConflict("Published documents are not reprocessed in place")
-        storage_path = document.get("storage_path")
-        if not storage_path:
-            raise IngestionValidationError("Document has no stored file")
-        _job_progress(client, job_id, "downloading", 20)
-        try:
-            content = client.storage.from_(_bucket()).download(str(storage_path))
-        except Exception as exc:
-            raise IngestionUnavailable("Could not read the stored document") from exc
-        _store_download(content, security.MAX_DOCUMENT_BYTES)
-        extraction = _extract_or_fail(content)
-        if extraction.ocr_required:
             _update(
                 client,
                 documents_table(),
                 {"id": str(document_id_job)},
-                {"status": "processing", "extraction_status": "ocr_required", "ocr_required": True},
+                {
+                    "status": "ready",
+                    "chunk_count": chunks,
+                    "extraction_status": extraction.extraction_status,
+                    "ocr_required": False,
+                    "page_count": extraction.page_count,
+                    "error_message": None,
+                },
             )
-            _finish_job(client, job_id, {"ocr_required": True}, stage="ocr_required")
-            return
-        revision_no = int(document.get("current_revision") or document.get("document_version") or 1)
-        indexed = _index_document(
-            str(document_id_job),
-            revision_no,
-            str(document.get("source_id") or ""),
-            content,
-            str(document.get("name") or "document"),
-        )
-        chunks = int(indexed.get("chunk_count") or 0)
-        _update(
-            client,
-            revisions_table(),
-            {"document_id": str(document_id_job), "revision": revision_no},
-            {
-                "indexing_status": "indexed",
-                "indexed_at": indexed.get("indexed_at") or _iso(),
-                "chunk_count": chunks,
-                "index_namespace": indexed.get("namespace"),
-                "verification_chunk_ids": list(indexed.get("sample_chunk_ids") or []),
-                "index_error": None,
-            },
-        )
-        _update(
-            client,
-            documents_table(),
-            {"id": str(document_id_job)},
-            {
-                "status": "ready",
-                "chunk_count": chunks,
-                "extraction_status": extraction.extraction_status,
-                "ocr_required": False,
-                "page_count": extraction.page_count,
-                "error_message": None,
-            },
-        )
-        _finish_job(client, job_id, {"document_id": str(document_id_job), "chunks": chunks}, stage="reprocessed")
-        admin_service.audit(
-            client,
-            _job_actor(job),
-            action="document.reprocess",
-            target_type="document",
-            target_id=str(document_id_job),
-            details={"chunks": chunks},
-        )
+            _finish_job(client, job, {"document_id": str(document_id_job), "chunks": chunks}, stage="reprocessed")
+            admin_service.audit(
+                client,
+                _job_actor(job),
+                action="document.reprocess",
+                target_type="document",
+                target_id=str(document_id_job),
+                details={"chunks": chunks},
+            )
+    except JobLeaseLost:
+        logger.warning("[Ingestion] Lost ingestion lease for %s", job_id)
     except Exception as exc:
         message = _safe_error(exc)
+        if not _fail_job(client, job, message, failure_class=_failure_class(exc)):
+            return
         if candidate_id:
             try:
                 _update(
@@ -1532,7 +1639,6 @@ def run_ingest(client: Any, job_id: str, *, claimed: bool = False) -> None:
                 )
             except IngestionUnavailable:
                 pass
-        _fail_job(client, job_id, message, failure_class=_failure_class(exc))
         logger.warning("[Ingestion] Job %s failed: %s", job_id, message)
 
 
