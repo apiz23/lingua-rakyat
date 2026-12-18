@@ -20,7 +20,7 @@ from utils.admin_errors import (
     AdminValidationError,
 )
 from utils.authorization import Actor
-from utils import catalogue_cache
+from utils import authorization, catalogue_cache
 from utils.document_publication import is_publicly_eligible
 from utils.document_read_model import (
     document_detail,
@@ -47,6 +47,23 @@ ROLES_TABLE = "lr_admin_roles"
 AUDIT_TABLE = "admin_audit_log"
 
 DASHBOARD_EXPIRING_DAYS = 30
+
+
+class AdminPermissionDenied(PermissionError):
+    """Actor is authenticated but lacks a required server-side grant."""
+
+
+def _require_permission(actor: Actor, permission: str) -> None:
+    """Resolve server-side grants and deny closed on missing/denied grants."""
+    try:
+        grants = authorization.resolve_permissions(actor)
+    except authorization.RoleSourceUnavailable as exc:
+        raise AdminUnavailable("Permission source is temporarily unavailable") from exc
+    except Exception as exc:
+        logger.error("[Admin] Permission resolution failed: %s", type(exc).__name__)
+        raise AdminUnavailable("Permission source is temporarily unavailable") from exc
+    if permission not in grants:
+        raise AdminPermissionDenied("Insufficient permission")
 
 
 def _now() -> datetime:
@@ -339,16 +356,42 @@ def update_document_metadata(
             payload["source_type"] = None
 
     if payload:
-        _update(client, documents_table(), "id", document_id, payload)
-        audit(
-            client,
-            actor,
-            action="document.metadata_update",
-            target_type="document",
-            target_id=document_id,
-            correlation_id=correlation_id,
-            details={"fields": sorted(payload)},
+        governed = (
+            row.get("publication_status") in {"approved", "published"}
+            or bool(row.get("published_at"))
         )
+        if governed:
+            source_changed = (
+                "source_id" in updates
+                and (payload.get("source_id") or None) != (row.get("source_id") or None)
+            )
+            expiry_changed = False
+            if "expires_at" in updates:
+                new_expiry = (
+                    _parse(payload.get("expires_at"))
+                    if payload.get("expires_at")
+                    else None
+                )
+                old_expiry = (
+                    _parse(row.get("expires_at")) if row.get("expires_at") else None
+                )
+                expiry_changed = new_expiry != old_expiry
+            if source_changed or expiry_changed:
+                _require_permission(actor, "admin.publish")
+
+        _update(client, documents_table(), "id", document_id, payload)
+        try:
+            audit(
+                client,
+                actor,
+                action="document.metadata_update",
+                target_type="document",
+                target_id=document_id,
+                correlation_id=correlation_id,
+                details={"fields": sorted(payload)},
+            )
+        finally:
+            catalogue_cache.invalidate_documents()
     return get_document(client, actor, document_id)
 
 
@@ -366,6 +409,11 @@ SOURCE_FIELDS = {
     "freshness_days",
     "metadata",
 }
+
+# Provenance, rights, freshness and metadata changes invalidate verification.
+SOURCE_GOVERNANCE_FIELDS = frozenset(SOURCE_FIELDS)
+# Any verification-sensitive change requires the verify permission.
+SOURCE_SENSITIVE_FIELDS = SOURCE_GOVERNANCE_FIELDS | frozenset({"usage_permitted"})
 
 
 def list_sources(
@@ -476,15 +524,18 @@ def create_source(
         "updated_at": _iso(),
     }
     _insert(client, sources_table(), record)
-    audit(
-        client,
-        actor,
-        action="source.register",
-        target_type="source",
-        target_id=source_id,
-        correlation_id=correlation_id,
-        details={"issuing_organization": organization, "source_type": source_type},
-    )
+    try:
+        audit(
+            client,
+            actor,
+            action="source.register",
+            target_type="source",
+            target_id=source_id,
+            correlation_id=correlation_id,
+            details={"issuing_organization": organization, "source_type": source_type},
+        )
+    finally:
+        catalogue_cache.invalidate_documents()
     return _source_view(record)
 
 
@@ -520,17 +571,6 @@ def update_source(
         if len(rights) > 500:
             raise AdminValidationError("usage_rights must be at most 500 characters")
         payload["usage_rights"] = rights or None
-    effective_rights = payload.get("usage_rights", row.get("usage_rights"))
-    effective_usage_permitted = payload.get(
-        "usage_permitted", row.get("usage_permitted")
-    )
-    if (
-        row.get("verification_status") == "verified"
-        or effective_usage_permitted is True
-    ) and not str(effective_rights or "").strip():
-        raise AdminValidationError(
-            "Usage rights are required when a source is verified or permitted"
-        )
     if "freshness_days" in updates:
         value = updates["freshness_days"]
         if value is None:
@@ -546,16 +586,72 @@ def update_source(
     if "metadata" in updates:
         payload["metadata"] = updates["metadata"] or {}
 
-    _update(client, sources_table(), "source_id", source_id, payload)
-    audit(
-        client,
-        actor,
-        action="source.update",
-        target_type="source",
-        target_id=source_id,
-        correlation_id=correlation_id,
-        details={"fields": sorted(payload)},
+    def _changed(key: str) -> bool:
+        if key not in payload:
+            return False
+        new_value = payload.get(key)
+        old_value = row.get(key)
+        if key == "metadata":
+            return (new_value or {}) != (old_value or {})
+        if key == "usage_permitted":
+            return bool(new_value) != bool(old_value)
+        if isinstance(new_value, str):
+            new_value = new_value.strip() or None
+        if isinstance(old_value, str):
+            old_value = old_value.strip() or None
+        return new_value != old_value
+
+    changed_sensitive = {
+        key for key in SOURCE_SENSITIVE_FIELDS if _changed(key)
+    }
+    if changed_sensitive:
+        _require_permission(actor, "admin.sources.verify")
+    if changed_sensitive & SOURCE_GOVERNANCE_FIELDS:
+        # Provenance, rights, freshness or metadata edits invalidate the
+        # previous verification and stop permitted use until re-verified.
+        payload.update(
+            {
+                "verification_status": (
+                    "revoked"
+                    if row.get("verification_status") == "revoked"
+                    or row.get("revoked_at")
+                    else "unverified"
+                ),
+                "verified_by": None,
+                "verified_at": None,
+                "last_verified_at": None,
+                "usage_permitted": False,
+            }
+        )
+
+    effective_rights = payload.get("usage_rights", row.get("usage_rights"))
+    effective_usage_permitted = payload.get(
+        "usage_permitted", row.get("usage_permitted")
     )
+    effective_status = payload.get(
+        "verification_status", row.get("verification_status")
+    )
+    if (
+        effective_status == "verified"
+        or effective_usage_permitted is True
+    ) and not str(effective_rights or "").strip():
+        raise AdminValidationError(
+            "Usage rights are required when a source is verified or permitted"
+        )
+
+    _update(client, sources_table(), "source_id", source_id, payload)
+    try:
+        audit(
+            client,
+            actor,
+            action="source.update",
+            target_type="source",
+            target_id=source_id,
+            correlation_id=correlation_id,
+            details={"fields": sorted(payload)},
+        )
+    finally:
+        catalogue_cache.invalidate_documents()
     merged = {**row, **payload}
     return _source_view(merged)
 
@@ -606,15 +702,18 @@ def verify_source(
         "updated_at": now,
     }
     _update(client, sources_table(), "source_id", source_id, payload)
-    audit(
-        client,
-        actor,
-        action="source.verify",
-        target_type="source",
-        target_id=source_id,
-        correlation_id=correlation_id,
-        details={"freshness_days": freshness_days, "usage_permitted": True},
-    )
+    try:
+        audit(
+            client,
+            actor,
+            action="source.verify",
+            target_type="source",
+            target_id=source_id,
+            correlation_id=correlation_id,
+            details={"freshness_days": freshness_days, "usage_permitted": True},
+        )
+    finally:
+        catalogue_cache.invalidate_documents()
     return _source_view({**row, **payload})
 
 
@@ -639,17 +738,20 @@ def revoke_source(
         "updated_at": _iso(),
     }
     _update(client, sources_table(), "source_id", source_id, payload)
-    audit(
-        client,
-        actor,
-        action="source.revoke",
-        target_type="source",
-        target_id=source_id,
-        reason=reason,
-        state_from=str(row.get("verification_status")),
-        state_to="revoked",
-        correlation_id=correlation_id,
-    )
+    try:
+        audit(
+            client,
+            actor,
+            action="source.revoke",
+            target_type="source",
+            target_id=source_id,
+            reason=reason,
+            state_from=str(row.get("verification_status")),
+            state_to="revoked",
+            correlation_id=correlation_id,
+        )
+    finally:
+        catalogue_cache.invalidate_documents()
     return _source_view({**row, **payload})
 
 

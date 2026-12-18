@@ -38,6 +38,7 @@ from utils.source_verification import (
     ENABLE_SOURCE_VERIFICATION,
     VerificationResult,
     build_evidence,
+    fail_closed_abstention,
     no_verification_result,
     verify_and_recover,
 )
@@ -255,7 +256,7 @@ def cache_get(
         )
     )
     if entry:
-        logger.info("[Cache] HIT for question: %s", question[:60])
+        logger.info("[Cache] HIT for document_id=%s", document_id)
     return entry
 
 
@@ -980,7 +981,7 @@ def _build_query_variants(question: str, detected_lang: str, enable_query_augmen
                 "variant_type": variant_type,
             })
     except Exception as exc:
-        logger.warning("[Augment] Falling back to original query only: %s", exc)
+        logger.warning("[Augment] Falling back to original query only (%s)", type(exc).__name__)
 
     deduped: list[dict[str, str]] = []
     seen = set()
@@ -1431,7 +1432,7 @@ def _condense_llm_call(prompt: str) -> Optional[str]:
         )
         return (response.choices[0].message.content or "").strip()
     except Exception as exc:
-        logger.warning("[Condense] LLM call failed: %s", exc)
+        logger.warning("[Condense] LLM call failed (%s)", type(exc).__name__)
         return None
 
 
@@ -1495,7 +1496,7 @@ def _condense_query(
     cleaned = _clean_condensed_query(raw, question)
     if not cleaned:
         return question, False
-    logger.info("[Condense] Rewrote follow-up -> %s", cleaned[:80])
+    logger.info("[Condense] Rewrote follow-up query (%d chars)", len(cleaned))
     return cleaned, True
 
 
@@ -1552,7 +1553,7 @@ def _generate_suggestions(question: str, answer: str, lang: str) -> list[str]:
             items = _json.loads(match.group())
             return [q.strip() for q in items if isinstance(q, str) and q.strip()][:3]
     except Exception as exc:
-        logger.warning("[Suggestions] Failed: %s", exc)
+        logger.warning("[Suggestions] Failed (%s)", type(exc).__name__)
     return []
 
 
@@ -1983,14 +1984,18 @@ def _verify_generated_answer(
     if not ENABLE_SOURCE_VERIFICATION:
         return answer_text, None
     if prepared.get("evidence_mode") == "insufficient":
-        return answer_text, no_verification_result(lang, "insufficient_evidence")
+        guard = no_verification_result(lang, "insufficient_evidence")
+        guard.abstained = True
+        return answer_text, guard
 
     evidence = build_evidence(
         prepared.get("filtered_matches") or [],
         prepared.get("document_id", ""),
     )
     if not evidence:
-        return answer_text, no_verification_result(lang, "no_retrieved_evidence")
+        return fail_closed_abstention(
+            lang, no_verification_result(lang, "no_retrieved_evidence"), []
+        )
 
     try:
         revised, verification = verify_and_recover(
@@ -2001,7 +2006,12 @@ def _verify_generated_answer(
         )
     except Exception as exc:
         logger.warning("[Verify] Unexpected verifier failure (%s)", type(exc).__name__)
-        return answer_text, no_verification_result(lang, "verification_failed")
+        return fail_closed_abstention(
+            lang, no_verification_result(lang, "verification_failed"), evidence
+        )
+
+    if verification.verification_status == "unverifiable" and not verification.abstained:
+        revised, verification = fail_closed_abstention(lang, verification, evidence)
 
     logger.info(
         "[Verify] status=%s claims=%d revision=%s abstained=%s",
@@ -2037,7 +2047,7 @@ def _stream_completion(prompt_text: str, model_name: str) -> tuple[Generator[str
         return _read_stream(stream), model_name
     except Exception as exc:
         if not _is_retryable_llm_error(exc):
-            logger.warning("[Chat] Streaming unavailable, falling back to buffered completion: %s", exc)
+            logger.warning("[Chat] Streaming unavailable, falling back to buffered completion (%s)", type(exc).__name__)
             answer, used_model = _generate_completion(prompt_text, model_name)
             return _token_chunks(answer), used_model
 
@@ -2047,7 +2057,7 @@ def _stream_completion(prompt_text: str, model_name: str) -> tuple[Generator[str
             stream = _create_completion(prompt_text, fallback, stream=True)
             return _read_stream(stream), fallback
         except Exception as stream_exc:
-            logger.warning("[Chat] Streaming fallback failed, using buffered completion: %s", stream_exc)
+            logger.warning("[Chat] Streaming fallback failed, using buffered completion (%s)", type(stream_exc).__name__)
             compact_prompt = (
                 _compact_prompt(prompt_text, PROMPT_RETRY_CHAR_LIMITS[0])
                 if _is_request_too_large_error(stream_exc)
@@ -2191,22 +2201,20 @@ def stream_answer_question(
         token_stream, model_used = _stream_completion(prepared["prompt_text"], prepared["model_name"])
         for piece in token_stream:
             pieces.append(piece)
-            yield {"type": "token", "text": piece}
+        answer_text = "".join(pieces).strip()
     else:
         model_used = "evidence-guard"
-        for piece in _token_chunks(_insufficient_evidence_answer(prepared["language"])):
-            pieces.append(piece)
-            yield {"type": "token", "text": piece}
+        answer_text = _insufficient_evidence_answer(prepared["language"])
 
-    answer_text = "".join(pieces).strip()
     if (
         ENABLE_SOURCE_VERIFICATION
         and prepared.get("evidence_mode") != "insufficient"
         and prepared.get("filtered_matches")
     ):
-
-
         yield {"type": "verifying"}
+
+    # Never stream provisional generated text: verify/abstain first, then emit
+    # only the final verified, revised or abstained answer.
     answer_text, verification = _verify_generated_answer(prepared, answer_text)
     result = _attach_verification(
         _build_result(prepared, answer_text, model_used),
@@ -2220,12 +2228,17 @@ def stream_answer_question(
             model_override=model_override,
             enable_query_augmentation=enable_query_augmentation,
         )
+    for piece in _token_chunks(answer_text):
+        yield {"type": "token", "text": piece}
     yield {"type": "sources", "sources": result["sources"]}
     yield {"type": "complete", **result}
 
-
     if prepared.get("evidence_mode") not in ("insufficient",):
-        suggestions = _generate_suggestions(question, answer_text, prepared["language"])
+        try:
+            suggestions = _generate_suggestions(question, answer_text, prepared["language"])
+        except Exception as exc:
+            logger.warning("[Suggestions] Skipped: %s", type(exc).__name__)
+            suggestions = []
         if suggestions:
             yield {"type": "suggestions", "questions": suggestions}
 

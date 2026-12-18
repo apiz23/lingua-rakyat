@@ -25,22 +25,22 @@ import {
 
 const jakarta = Plus_Jakarta_Sans({
   subsets: ["latin"],
-  variable: "--font-sans",
-  weight: ["400", "500", "600", "700"],
+  variable: "--font-jakarta",
+  weight: "variable",
   display: "swap",
 })
 
 const sora = Sora({
   subsets: ["latin"],
-  variable: "--font-heading",
-  weight: ["500", "600", "700"],
+  variable: "--font-sora",
+  weight: "variable",
   display: "swap",
 })
 
 const jetbrainsMono = JetBrains_Mono({
   subsets: ["latin"],
-  variable: "--font-mono",
-  weight: ["500", "600", "700"],
+  variable: "--font-jetbrains",
+  weight: "variable",
   display: "swap",
 })
 

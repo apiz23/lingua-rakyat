@@ -430,3 +430,147 @@ def test_document_status_returns_503_when_catalogue_unavailable(client, monkeypa
 
     assert response.status_code == 503
     assert "SUPABASE_ANON_KEY" not in response.text
+
+
+def install_rls_split_rows(
+    monkeypatch,
+    admin_document_rows,
+    *,
+    anon_document_rows=(),
+    sources=SOURCES,
+    revisions=(REVISION_ROW,),
+):
+    """Simulate anon being filtered by RLS while service role sees all rows."""
+    calls = []
+    anon_tables = {
+        "lr_documents": list(anon_document_rows),
+        "official_sources": [],
+        "document_revisions": [],
+        "publication_events": [],
+    }
+    admin_tables = {
+        "lr_documents": list(admin_document_rows),
+        "official_sources": list(sources),
+        "document_revisions": list(revisions),
+        "publication_events": [],
+    }
+
+    def factory(admin=False):
+        tables = admin_tables if admin else anon_tables
+        return FakeClient(tables, calls, admin)
+
+    monkeypatch.setattr(documents, "get_supabase", factory)
+    return calls
+
+
+def test_catalogue_falls_back_when_anon_rls_returns_empty(client, monkeypatch):
+    calls = install_rls_split_rows(monkeypatch, [PRIVATE_ROW, PUBLISHED_ROW])
+
+    response = client.get("/api/documents/")
+
+    assert response.status_code == 200
+    assert [doc["id"] for doc in response.json()] == ["published-doc"]
+    assert ("table", "lr_documents", False) in calls
+    assert ("table", "lr_documents", True) in calls
+
+
+def test_catalogue_returns_empty_when_both_anon_and_service_role_are_empty(client, monkeypatch):
+    install_rls_split_rows(monkeypatch, [])
+
+    response = client.get("/api/documents/")
+
+    assert response.status_code == 200
+    assert response.json() == []
+
+
+def test_status_and_pdf_fall_back_when_anon_rls_hides_public_row(client, monkeypatch):
+    calls = install_rls_split_rows(monkeypatch, [PUBLISHED_ROW])
+
+    status_response = client.get("/api/documents/published-doc/status")
+    pdf_response = client.get("/api/documents/published-doc/pdf")
+
+    assert status_response.status_code == 200
+    assert status_response.json() == {
+        "id": "published-doc",
+        "status": "ready",
+        "chunk_count": 3,
+        "error_message": None,
+    }
+    assert pdf_response.status_code == 200
+    assert pdf_response.content == b"%PDF-1.4 recovery-test"
+    assert ("download", "published-doc/revision-1.pdf", True) in calls
+    assert any(call == ("table", "lr_documents", True) for call in calls)
+
+
+def test_private_document_stays_hidden_after_service_role_fallback(client, monkeypatch):
+    calls = install_rls_split_rows(monkeypatch, [PRIVATE_ROW], revisions=())
+
+    assert client.get("/api/documents/private-doc/status").status_code == 404
+    assert client.get("/api/documents/private-doc/pdf").status_code == 404
+    assert not any(kind == "download" for kind, *_rest in calls)
+    assert any(call == ("table", "lr_documents", True) for call in calls)
+
+
+def test_legacy_pdf_falls_back_when_anon_projection_omits_storage_path(client, monkeypatch):
+    monkeypatch.setenv("ALLOW_LEGACY_PUBLIC_DOCUMENTS", "true")
+    legacy = {
+        **LEGACY_ROW,
+        "visibility_scope": "unclassified",
+        "publication_status": "draft",
+        "status": "ready",
+    }
+    restricted = {
+        key: value
+        for key, value in legacy.items()
+        if key in documents.PUBLIC_CATALOGUE_COLUMNS
+    }
+    calls = []
+
+    def factory(admin=False):
+        document_rows = [legacy] if admin else [restricted]
+        return FakeClient(
+            {
+                "lr_documents": document_rows,
+                "official_sources": [],
+                "document_revisions": [],
+                "publication_events": [],
+            },
+            calls,
+            admin,
+        )
+
+    monkeypatch.setattr(documents, "get_supabase", factory)
+
+    response = client.get("/api/documents/legacy-doc/pdf")
+
+    assert response.status_code == 200
+    assert ("download", "legacy-doc/file.pdf", True) in calls
+
+
+def test_status_returns_503_when_eligibility_registry_outage(client, monkeypatch):
+    class BrokenRegistry(FakeClient):
+        def table(self, name):
+            if name == "official_sources":
+                raise RuntimeError("registry down")
+            return super().table(name)
+
+    calls = []
+
+    def factory(admin=False):
+        return BrokenRegistry(
+            {
+                "lr_documents": [PUBLISHED_ROW],
+                "official_sources": SOURCES,
+                "document_revisions": [REVISION_ROW],
+                "publication_events": [],
+            },
+            calls,
+            admin,
+        )
+
+    monkeypatch.setattr(documents, "get_supabase", factory)
+
+    response = client.get("/api/documents/published-doc/status")
+
+    assert response.status_code == 503
+    assert response.json()["detail"] == "Document service is temporarily unavailable."

@@ -1040,6 +1040,17 @@ def _abstention_answer(
     )
 
 
+def fail_closed_abstention(
+    lang: str,
+    result: VerificationResult,
+    evidence: list[EvidenceItem],
+) -> tuple[str, VerificationResult]:
+    """Force an abstention so an unverifiable answer never reaches the user."""
+    result.verification_status = "unverifiable"
+    result.abstained = True
+    return _abstention_answer(lang, result, evidence), result
+
+
 def verify_and_recover(
     answer: str,
     evidence: list[EvidenceItem],
@@ -1048,22 +1059,21 @@ def verify_and_recover(
 ) -> tuple[str, VerificationResult]:
     """Verify an answer; revise at most once; abstain if revision still fails.
 
-    Never raises for model/provider failures: those produce an ``unverifiable``
-    result and leave the original answer untouched.
+    Never raises for model/provider/parse failures: fail-closed paths abstain
+    with a localized abstention message and an ``unverifiable`` result instead
+    of returning the unverified original answer.
     """
     extraction = extract_claims_result(answer, lang, llm_call)
 
     if extraction.status in ("malformed", "provider_failure"):
-        return answer, _failed_result(
+        result = _failed_result(
             lang,
             extraction.error or "claim_extraction_failed",
             extraction_status=extraction.status,
         )
+        return fail_closed_abstention(lang, result, evidence)
 
     claims = extraction.claims
-
-
-
 
     if not extraction.complete or extraction.status != "complete":
         if not claims:
@@ -1074,7 +1084,7 @@ def verify_and_recover(
                 extraction_status=extraction.status,
                 verification_error=extraction.error,
             )
-            return answer, result
+            return fail_closed_abstention(lang, result, evidence)
         try:
             incomplete_result = verify_claims(
                 claims,
@@ -1086,21 +1096,23 @@ def verify_and_recover(
             )
         except Exception as exc:
             logger.warning("[Verify] Verification failed (%s)", type(exc).__name__)
-            return answer, _failed_result(
+            result = _failed_result(
                 lang,
                 "verification_failed",
                 extraction_status=extraction.status,
             )
+            return fail_closed_abstention(lang, result, evidence)
         incomplete_result.verification_error = extraction.error
-        return answer, incomplete_result
+        return fail_closed_abstention(lang, incomplete_result, evidence)
 
     if not claims:
-        return answer, _result_from_claims(
+        result = _result_from_claims(
             [],
             lang,
             extraction_complete=True,
             extraction_status="complete",
         )
+        return fail_closed_abstention(lang, result, evidence)
 
     try:
         first = verify_claims(
@@ -1113,41 +1125,37 @@ def verify_and_recover(
         )
     except Exception as exc:
         logger.warning("[Verify] Verification failed (%s)", type(exc).__name__)
-        return answer, _failed_result(
+        result = _failed_result(
             lang,
             "verification_failed",
             extraction_status="complete",
         )
+        return fail_closed_abstention(lang, result, evidence)
 
     if first.verification_status == "verified":
         return answer, first
 
     if first.verification_status == "unverifiable":
-
-        return answer, first
+        return fail_closed_abstention(lang, first, evidence)
 
     try:
         revised = revise_answer(answer, first, evidence, lang, llm_call)
     except Exception as exc:
         logger.warning("[Verify] Revision failed (%s)", type(exc).__name__)
-        first.abstained = True
         first.verification_summary = _summary("unverifiable", {}, len(claims), lang)
-        return _abstention_answer(lang, first, evidence), first
+        return fail_closed_abstention(lang, first, evidence)
 
     if not revised:
-        first.abstained = True
-        return _abstention_answer(lang, first, evidence), first
+        return fail_closed_abstention(lang, first, evidence)
 
     try:
         revised_extraction = extract_claims_result(revised, lang, llm_call)
         if not revised_extraction.complete or revised_extraction.status != "complete":
-
-            first.abstained = True
             first.verification_error = revised_extraction.error or "revision_extraction_incomplete"
             first.verification_summary = _incomplete_extraction_summary(
                 revised_extraction.status, lang
             )
-            return _abstention_answer(lang, first, evidence), first
+            return fail_closed_abstention(lang, first, evidence)
         second = verify_claims(
             revised_extraction.claims,
             evidence,
@@ -1159,12 +1167,10 @@ def verify_and_recover(
         second.revision_attempted = True
     except Exception as exc:
         logger.warning("[Verify] Re-verification failed (%s)", type(exc).__name__)
-        first.abstained = True
-        return _abstention_answer(lang, first, evidence), first
+        return fail_closed_abstention(lang, first, evidence)
 
     if second.verification_status in ("verified", "partially_supported"):
         return revised, second
-
 
     second.abstained = True
     return _abstention_answer(lang, second, evidence), second

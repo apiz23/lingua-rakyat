@@ -247,8 +247,9 @@ def test_non_factual_conversational_text_yields_no_claims():
     answer, result = verify_and_recover(
         "Hello! How can I help you today?", [evidence()], "en", llm
     )
-    assert answer == "Hello! How can I help you today?"
+    assert "Hello!" not in answer
     assert result.verification_status == "unverifiable"
+    assert result.abstained is True
     assert result.claims == []
     assert llm.calls == ["extract"]
 
@@ -258,8 +259,10 @@ def test_malformed_extraction_fails_safe():
     answer, result = verify_and_recover(
         "The fee is RM 10.", [evidence()], "en", llm
     )
-    assert answer == "The fee is RM 10."
+    assert answer != "The fee is RM 10."
+    assert "RM 10" not in answer
     assert result.verification_status == "unverifiable"
+    assert result.abstained is True
     assert result.verification_error == "claim_extraction_malformed"
     assert result.extraction_status == "malformed"
     assert not _has_verification_calls(llm)
@@ -270,7 +273,9 @@ def test_extraction_provider_failure_fails_safe():
     answer, result = verify_and_recover(
         "The fee is RM 10.", [evidence()], "en", llm
     )
+    assert answer != "The fee is RM 10."
     assert result.verification_status == "unverifiable"
+    assert result.abstained is True
     assert result.verification_error == "claim_extraction_provider_failure"
     assert result.extraction_status == "provider_failure"
     assert "verified" not in result.verification_status
@@ -332,8 +337,9 @@ def test_contradictory_sources_are_reported_as_conflicting():
 def test_no_retrieved_evidence_cannot_be_supported():
     llm = ScriptedLLM(extract=extraction("The fee is RM 10."))
     answer, result = verify_and_recover("The fee is RM 10.", [], "en", llm)
-    assert answer == "The fee is RM 10."
+    assert answer != "The fee is RM 10."
     assert result.verification_status == "unverifiable"
+    assert result.abstained is True
     assert result.claims[0].status == "unverifiable"
     assert llm.calls == ["extract"]
 
@@ -601,10 +607,11 @@ def test_complete_extraction_with_zero_claims_is_not_verified():
     answer, result = verify_and_recover(
         "Hello! How can I help?", [evidence()], "en", llm
     )
-    assert answer == "Hello! How can I help?"
+    assert "Hello!" not in answer
     assert result.extraction_complete is True
     assert result.extraction_status == "complete"
     assert result.verification_status == "unverifiable"
+    assert result.abstained is True
     assert result.claims == []
 
 
@@ -619,9 +626,11 @@ def test_incomplete_extraction_with_supported_claims_is_unverifiable():
         "en",
         llm,
     )
-    assert answer.startswith("The fee is RM 10.")
+    assert answer.startswith("I could only verify part")
+    assert "Another fact may be missing" not in answer
     assert result.extraction_complete is False
     assert result.verification_status == "unverifiable"
+    assert result.abstained is True
     assert result.verified_claim_count == 1
     assert "revise" not in llm.calls
 
@@ -711,6 +720,8 @@ def test_limit_exceeded_extraction_cannot_be_verified_end_to_end():
     answer, result = verify_and_recover("Many claims.", [evidence()], "en", llm)
     assert result.extraction_status == "limit_exceeded"
     assert result.verification_status == "unverifiable"
+    assert result.abstained is True
+    assert answer != "Many claims."
     assert result.citation_valid is True
     assert result.verified_claim_count == sv.MAX_CLAIMS
 
@@ -894,8 +905,9 @@ def test_verifier_provider_failure_is_not_presented_as_verified():
     answer, result = verify_and_recover(
         "The fee is RM 10.", [evidence()], "en", llm
     )
-    assert answer == "The fee is RM 10."
+    assert answer != "The fee is RM 10."
     assert result.verification_status == "unverifiable"
+    assert result.abstained is True
     assert result.verification_error == "verification_failed"
     assert result.extraction_complete is True
     assert result.extraction_status == "complete"
@@ -910,8 +922,9 @@ def test_malformed_verifier_response_fails_safe():
     answer, result = verify_and_recover(
         "The fee is RM 10.", [evidence()], "en", llm
     )
-    assert answer == "The fee is RM 10."
+    assert answer != "The fee is RM 10."
     assert result.verification_status == "unverifiable"
+    assert result.abstained is True
     assert result.verification_error == "verification_failed"
 
 
@@ -952,7 +965,6 @@ def _chat_client(monkeypatch, result):
     monkeypatch.setattr(chat, "answer_question", lambda **kwargs: result)
     monkeypatch.setattr(chat, "insert_chat_message", lambda payload: True)
     monkeypatch.setattr(chat, "_authorize_ask_documents", lambda verified, body: ([], {}))
-    monkeypatch.setattr(chat.evaluator, "record", lambda **kwargs: None)
     app = FastAPI()
     app.state.limiter = chat.limiter
     app.include_router(chat.router, prefix="/api/chat")
@@ -1089,9 +1101,10 @@ def test_verification_pipeline_failure_is_marked_unverifiable(monkeypatch):
     }
     monkeypatch.setattr(rag, "verify_and_recover", lambda **kwargs: (_ for _ in ()).throw(RuntimeError("boom")))
     answer, result = rag._verify_generated_answer(prepared, "Fee is RM 10.")
-    assert answer == "Fee is RM 10."
+    assert answer != "Fee is RM 10."
     assert result is not None
     assert result.verification_status == "unverifiable"
+    assert result.abstained is True
     assert result.verification_error == "verification_failed"
 
 
@@ -1219,10 +1232,12 @@ def test_verification_failure_after_provisional_streaming(monkeypatch):
     )
     events = _collect_stream(monkeypatch)
     types = [event["type"] for event in events]
-    assert types == ["retrieval", "token", "verifying", "sources", "complete"]
+    assert types == ["retrieval", "verifying", "token", "sources", "complete"]
     complete = events[-1]
-    assert complete["answer"] == "Provisional answer."
+    assert complete["answer"] != "Provisional answer."
+    assert "Provisional answer" not in complete["answer"]
     assert complete["verification"]["verification_status"] == "unverifiable"
+    assert complete["verification"]["abstained"] is True
     assert complete["verification"]["extraction_status"] == "not_run"
 
 
@@ -1248,7 +1263,7 @@ def test_final_complete_event_replaces_provisional_output(monkeypatch):
     events = _collect_stream(monkeypatch)
     tokens = [event["text"] for event in events if event["type"] == "token"]
     complete = next(event for event in events if event["type"] == "complete")
-    assert "".join(tokens) == "Provisional answer. "
+    assert "".join(tokens).strip() == "Final verified answer."
     assert complete["answer"] == "Final verified answer."
     assert complete["verification"]["verification_status"] == "verified"
 
@@ -1256,7 +1271,6 @@ def test_final_complete_event_replaces_provisional_output(monkeypatch):
 def test_sse_complete_event_replaces_provisional_and_history(monkeypatch):
     captured: list[dict] = []
     monkeypatch.setattr(chat, "insert_chat_message", lambda payload: captured.append(payload) or True)
-    monkeypatch.setattr(chat.evaluator, "record", lambda **kwargs: None)
 
     def fake_stream(**kwargs):
         yield {"type": "retrieval", "language": "en"}
@@ -1295,7 +1309,7 @@ def test_sse_complete_event_replaces_provisional_and_history(monkeypatch):
         ]
 
     types = [payload["type"] for payload in payloads]
-    assert types == ["start", "retrieval", "token", "verifying", "sources", "complete"]
+    assert types == ["start", "retrieval", "verifying", "sources", "token", "complete"]
     complete = payloads[-1]
     assert complete["answer"] == "Final verified answer."
     assert complete["verification"]["verification_status"] == "partially_supported"

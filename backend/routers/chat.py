@@ -7,14 +7,13 @@ import json
 import logging
 import uuid
 from datetime import datetime, timezone
-from typing import Any, Optional
+from typing import Annotated, Any, Optional
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from slowapi import Limiter
 
-from routers.eval import _evaluator as evaluator
 from utils import eligibility, idempotency
 from utils.auth import get_supabase, get_verified_user
 from utils.authorization import ANONYMOUS, Actor, ActorKind
@@ -33,23 +32,64 @@ limiter = Limiter(key_func=get_proxy_aware_remote_address)
 router = APIRouter()
 me_v1_router = APIRouter()
 
+MAX_USER_ID_LENGTH = 200
+MAX_DOCUMENT_ID_LENGTH = 200
+MAX_DOCUMENT_NAME_LENGTH = 500
+MAX_SESSION_ID_LENGTH = 200
+MAX_QUESTION_LENGTH = 1000
+MAX_MODEL_OVERRIDE_LENGTH = 120
+MAX_IDEMPOTENCY_KEY_LENGTH = 200
+MAX_DOCUMENT_IDS = 20
+MAX_CHAT_HISTORY_TURNS = 20
+MAX_HISTORY_QUESTION_LENGTH = 1000
+MAX_HISTORY_ANSWER_LENGTH = 4000
+
+
+class ChatHistoryTurn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    question: str = Field(max_length=MAX_HISTORY_QUESTION_LENGTH)
+    answer: str = Field(max_length=MAX_HISTORY_ANSWER_LENGTH)
+
 
 class AskRequest(BaseModel):
-    user_id: str = Field(min_length=1)
-    document_id: str = ""
-    document_name: str
-    session_id: str = Field(min_length=1)
-    question: str
-    model_override: str = ""
+    user_id: str = Field(min_length=1, max_length=MAX_USER_ID_LENGTH)
+    document_id: str = Field(default="", max_length=MAX_DOCUMENT_ID_LENGTH)
+    document_name: str = Field(max_length=MAX_DOCUMENT_NAME_LENGTH)
+    session_id: str = Field(min_length=1, max_length=MAX_SESSION_ID_LENGTH)
+    question: str = Field(max_length=MAX_QUESTION_LENGTH)
+    model_override: str = Field(default="", max_length=MAX_MODEL_OVERRIDE_LENGTH)
     enable_query_augmentation: bool = True
     bypass_cache: bool = False
 
-    chat_history: list[dict] = Field(default_factory=list)
+    chat_history: list[dict] = Field(
+        default_factory=list, max_length=MAX_CHAT_HISTORY_TURNS
+    )
 
+    document_ids: list[
+        Annotated[str, Field(max_length=MAX_DOCUMENT_ID_LENGTH)]
+    ] = Field(default_factory=list, max_length=MAX_DOCUMENT_IDS)
 
-    document_ids: list[str] = Field(default_factory=list)
+    idempotency_key: Optional[str] = Field(
+        default=None, max_length=MAX_IDEMPOTENCY_KEY_LENGTH
+    )
 
-    idempotency_key: Optional[str] = Field(default=None, max_length=200)
+    @field_validator("chat_history", mode="before")
+    @classmethod
+    def _validate_chat_history(cls, value: Any) -> list[dict]:
+        if value is None:
+            return []
+        if not isinstance(value, list):
+            raise ValueError("chat_history must be a list")
+        if len(value) > MAX_CHAT_HISTORY_TURNS:
+            raise ValueError(f"chat_history may contain at most {MAX_CHAT_HISTORY_TURNS} turns")
+        normalized: list[dict] = []
+        for item in value:
+            if not isinstance(item, dict):
+                raise ValueError("chat_history entries must be objects")
+            turn = ChatHistoryTurn.model_validate(item)
+            normalized.append({"question": turn.question, "answer": turn.answer})
+        return normalized
 
 
 class SourceChunk(BaseModel):
@@ -119,7 +159,7 @@ def _reject_spoofed_user_id(user_id: Optional[str], verified: Optional[str]) -> 
 def _validate_ask_request(body: AskRequest) -> None:
     if not body.question.strip():
         raise HTTPException(status_code=400, detail="Question cannot be empty")
-    if len(body.question) > 1000:
+    if len(body.question) > MAX_QUESTION_LENGTH:
         raise HTTPException(status_code=400, detail="Question is too long (max 1000 characters)")
     if not body.user_id.strip():
         raise HTTPException(status_code=400, detail="user_id cannot be empty")
@@ -127,6 +167,13 @@ def _validate_ask_request(body: AskRequest) -> None:
         raise HTTPException(status_code=400, detail="session_id cannot be empty")
     if not body.document_id.strip() and not [d for d in body.document_ids if d.strip()]:
         raise HTTPException(status_code=400, detail="Provide a document_id or document_ids")
+    if len(_requested_document_ids(body)) > MAX_DOCUMENT_IDS:
+        raise HTTPException(status_code=400, detail="Too many documents requested")
+
+
+def _recent_chat_history(body: AskRequest) -> Optional[list[dict]]:
+    turns = body.chat_history[-3:] if body.chat_history else []
+    return turns or None
 
 
 def _actor_for(verified: Optional[str]) -> Actor:
@@ -298,21 +345,72 @@ def _history_payload(body: AskRequest, result: dict[str, Any], timestamp: str, a
     }
 
 
-def _record_eval(body: AskRequest, result: dict[str, Any], answer_text: str) -> None:
-    try:
+def _ask_response(
+    body: AskRequest, result: dict[str, Any], timestamp: str
+) -> AskResponse:
+    raw_sources = result.get("sources")
+    source_payloads = raw_sources if isinstance(raw_sources, list) else []
+    sources = [
+        SourceChunk(**source)
+        for source in source_payloads
+        if isinstance(source, dict)
+    ]
+    answer_value = result.get("answer")
+    return AskResponse(
+        answer=answer_value if isinstance(answer_value, str) else "",
+        sources=sources,
+        language=result.get("language") or "en",
+        question=result.get("question") or body.question,
+        timestamp=result.get("timestamp") or timestamp,
+        confidence=(
+            0.0 if result.get("confidence") is None else result.get("confidence")
+        ),
+        confidence_label=result.get("confidence_label") or "low",
+        latency_ms=(
+            0 if result.get("latency_ms") is None else result.get("latency_ms")
+        ),
+        model_used=result.get("model_used") or "",
+        retrieval_mode=result.get("retrieval_mode") or "single_query",
+        query_variants_used=result.get("query_variants_used") or [],
+        top_query_variant=result.get("top_query_variant") or "",
+        sufficient_evidence=bool(result.get("sufficient_evidence", True)),
+        faithfulness=result.get("faithfulness"),
+        evidence_mode=result.get("evidence_mode") or "strong",
+        confidence_explanation=result.get("confidence_explanation"),
+        verification=result.get("verification"),
+    )
 
 
-        evaluator.record(
-            question=body.question,
-            answer=answer_text,
-            language=result.get("language", "en"),
-            confidence=result.get("confidence", 0.0),
-            latency_ms=result.get("latency_ms", 0),
-            document_id=body.document_id,
-            faithfulness_score=result.get("faithfulness"),
-        )
-    except Exception as exc:
-        logger.warning("[Eval] Failed to record interaction: %s", exc)
+def _public_complete_event(response: AskResponse, *, cached: bool = False) -> dict[str, Any]:
+    payload = response.model_dump(mode="json")
+    payload["type"] = "complete"
+    payload["cached"] = bool(cached)
+    return payload
+
+
+def _safe_suggestions_event(event: Any) -> Optional[dict[str, Any]]:
+    if not isinstance(event, dict) or event.get("type") != "suggestions":
+        return None
+    questions = event.get("questions")
+    if not isinstance(questions, list):
+        return None
+    safe: list[str] = []
+    for question in questions:
+        if not isinstance(question, str):
+            continue
+        cleaned = question.strip()
+        if not cleaned:
+            continue
+        safe.append(cleaned[:300])
+        if len(safe) >= 3:
+            break
+    if not safe:
+        return None
+    return {"type": "suggestions", "questions": safe}
+
+
+def _sse(payload: dict[str, Any]) -> str:
+    return f"data: {json.dumps(payload)}\n\n"
 
 
 def clear_chat_history(
@@ -340,8 +438,9 @@ def ask_question(
     _validate_ask_request(body)
     namespaces, allowed_revisions = _authorize_ask_documents(verified, body)
     claim = _claim_idempotent_run(verified, body)
+    timestamp = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
     if claim is not None and claim.state == "replay" and claim.response is not None:
-        return AskResponse(**claim.response)
+        return _ask_response(body, claim.response, timestamp)
 
     try:
         result = answer_question(
@@ -350,14 +449,14 @@ def ask_question(
             model_override=body.model_override or None,
             enable_query_augmentation=body.enable_query_augmentation,
             bypass_cache=body.bypass_cache,
-            chat_history=body.chat_history or None,
+            chat_history=_recent_chat_history(body),
             document_ids=body.document_ids or None,
             namespaces=namespaces,
             allowed_revisions=allowed_revisions,
         )
     except Exception as exc:
         _fail_idempotent_run(verified, body)
-        logger.error("[Chat] Q&A failed: %s", exc)
+        logger.error("[Chat] Q&A failed: %s", type(exc).__name__)
         raise HTTPException(status_code=500, detail="Failed to generate answer. Please try again later.") from exc
 
     try:
@@ -366,36 +465,27 @@ def ask_question(
         _fail_idempotent_run(verified, body)
         raise
 
-    timestamp = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
     answer_text = result["answer"]
-
 
     if verified:
         if not insert_chat_message(_history_payload(body, result, timestamp, answer_text)):
             _fail_idempotent_run(verified, body)
             raise HTTPException(status_code=500, detail="Failed to save the answer.")
-        _record_eval(body, result, answer_text)
 
-    response = AskResponse(
-        answer=answer_text,
-        sources=[SourceChunk(**source) for source in result["sources"]],
-        language=result["language"],
-        question=body.question,
-        timestamp=timestamp,
-        confidence=result.get("confidence", 0.0),
-        confidence_label=result.get("confidence_label", "low"),
-        latency_ms=result.get("latency_ms", 0),
-        model_used=result.get("model_used", ""),
-        retrieval_mode=result.get("retrieval_mode", "single_query"),
-        query_variants_used=result.get("query_variants_used", []),
-        top_query_variant=result.get("top_query_variant", ""),
-        sufficient_evidence=result.get("sufficient_evidence", True),
-        faithfulness=result.get("faithfulness"),
-        evidence_mode=result.get("evidence_mode", "strong"),
-        confidence_explanation=result.get("confidence_explanation"),
-        verification=result.get("verification"),
+    response = _ask_response(
+        body,
+        {**result, "answer": answer_text, "question": body.question, "timestamp": timestamp},
+        timestamp,
     )
-    _complete_idempotent_run(verified, body, response.model_dump(mode="json"))
+    try:
+        _complete_idempotent_run(verified, body, response.model_dump(mode="json"))
+    except HTTPException:
+        _fail_idempotent_run(verified, body)
+        raise
+    except Exception as exc:
+        _fail_idempotent_run(verified, body)
+        logger.error("[Chat] Could not commit answer run (%s)", type(exc).__name__)
+        raise HTTPException(status_code=503, detail="Answer service is temporarily unavailable.") from exc
     return response
 
 
@@ -425,13 +515,57 @@ def ask_question_stream(
     async def event_stream():
         timestamp = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
         answer_pieces: list[str] = []
-        final_result: Optional[dict[str, Any]] = None
+        pending_tokens: list[str] = []
+        complete_emitted = False
+        commit_done = False
+        failed_marked = False
 
-        yield f"data: {json.dumps({'type': 'start'})}\n\n"
+        def _claim_needs_fail() -> bool:
+            return (
+                claim is not None
+                and claim.state == "new"
+                and not commit_done
+                and not failed_marked
+            )
+
+        def _mark_failed_blocking() -> None:
+            nonlocal failed_marked
+            if not _claim_needs_fail():
+                return
+            failed_marked = True
+            try:
+                _fail_idempotent_run(verified, body)
+            except Exception as exc:
+                logger.error("[Chat] Could not mark answer run failed (%s)", type(exc).__name__)
+
+        async def _mark_failed_async() -> None:
+            nonlocal failed_marked
+            if not _claim_needs_fail():
+                return
+            failed_marked = True
+            try:
+                await asyncio.to_thread(_fail_idempotent_run, verified, body)
+            except Exception as exc:
+                logger.error("[Chat] Could not mark answer run failed (%s)", type(exc).__name__)
+
+        def _emit_error() -> str:
+            return _sse(
+                {
+                    "type": "error",
+                    "detail": "An error occurred during generation.",
+                }
+            )
+
+        yield _sse({"type": "start"})
 
         try:
             if claim is not None and claim.state == "replay" and claim.response is not None:
-                yield f"data: {json.dumps({'type': 'complete', **claim.response})}\n\n"
+                replay_response = _ask_response(body, claim.response, timestamp)
+                cached_replay = bool(
+                    isinstance(claim.response, dict)
+                    and claim.response.get("cached") is True
+                )
+                yield _sse(_public_complete_event(replay_response, cached=cached_replay))
                 return
 
             events = stream_answer_question(
@@ -440,7 +574,7 @@ def ask_question_stream(
                 model_override=body.model_override or None,
                 enable_query_augmentation=body.enable_query_augmentation,
                 bypass_cache=body.bypass_cache,
-                chat_history=body.chat_history or None,
+                chat_history=_recent_chat_history(body),
                 document_ids=body.document_ids or None,
                 namespaces=namespaces,
                 allowed_revisions=allowed_revisions,
@@ -451,47 +585,102 @@ def ask_question_stream(
                 event = await asyncio.to_thread(_next_stream_event, events)
                 if event is None:
                     break
-                if event["type"] == "token":
-                    answer_pieces.append(event["text"])
-                    yield f"data: {json.dumps(event)}\n\n"
-                elif event["type"] == "complete":
-                    final_result = event
-                else:
-                    yield f"data: {json.dumps(event)}\n\n"
+                event_type = event.get("type") if isinstance(event, dict) else None
 
-            if final_result is None:
+                if event_type == "complete":
+                    if complete_emitted:
+                        continue
+                    final_result = event
+                    answer_text = (final_result.get("answer") or "").strip() or "".join(
+                        answer_pieces
+                    ).strip()
+                    response = _ask_response(
+                        body,
+                        {
+                            **final_result,
+                            "answer": answer_text,
+                            "question": body.question,
+                            "timestamp": timestamp,
+                        },
+                        timestamp,
+                    )
+                    await asyncio.to_thread(
+                        _recheck_ask_documents, verified, body, allowed_revisions
+                    )
+                    if verified:
+                        saved = await asyncio.to_thread(
+                            insert_chat_message,
+                            _history_payload(body, final_result, timestamp, answer_text),
+                        )
+                        if not saved:
+                            raise RuntimeError("History persistence failed.")
+
+                    if claim is not None:
+                        await asyncio.to_thread(
+                            _complete_idempotent_run,
+                            verified,
+                            body,
+                            response.model_dump(mode="json"),
+                        )
+                        commit_done = True
+
+                    complete_event = _public_complete_event(
+                        response, cached=bool(final_result.get("cached") is True)
+                    )
+                    complete_emitted = True
+                    # Tokens represent the already-verified, authorized final
+                    # answer. Hold them until recheck + persistence + idempotency
+                    # commit finish so a late withdrawal/failure cannot leave
+                    # answer text already delivered without a terminal outcome.
+                    for token_piece in pending_tokens:
+                        yield _sse({"type": "token", "text": token_piece})
+                    yield _sse(complete_event)
+                    continue
+
+                if complete_emitted:
+                    if event_type == "suggestions":
+                        safe_suggestions = _safe_suggestions_event(event)
+                        if safe_suggestions is not None:
+                            yield _sse(safe_suggestions)
+                    continue
+
+                if event_type == "token":
+                    text_piece = event.get("text")
+                    if isinstance(text_piece, str) and text_piece:
+                        answer_pieces.append(text_piece)
+                        pending_tokens.append(text_piece)
+                elif event_type in ("retrieval", "verifying", "sources"):
+                    yield _sse(event)
+
+            if not complete_emitted:
                 raise RuntimeError("Streaming finished without a completion event.")
 
-            answer_text = (final_result.get("answer") or "").strip() or "".join(
-                answer_pieces
-            ).strip()
-            await asyncio.to_thread(
-                _recheck_ask_documents, verified, body, allowed_revisions
-            )
-            if verified:
-                saved = await asyncio.to_thread(
-                    insert_chat_message,
-                    _history_payload(body, final_result, timestamp, answer_text),
-                )
-                if not saved:
-                    raise RuntimeError("History persistence failed.")
-                await asyncio.to_thread(_record_eval, body, final_result, answer_text)
-
-            if claim is not None:
-                await asyncio.to_thread(
-                    _complete_idempotent_run, verified, body, final_result
-                )
-
-            yield f"data: {json.dumps(final_result)}\n\n"
-
         except HTTPException as exc:
-            await asyncio.to_thread(_fail_idempotent_run, verified, body)
-            logger.error("[Chat] Streaming authorization failed: %s", exc.detail)
-            yield f"data: {json.dumps({'type': 'error', 'detail': 'An error occurred during generation.'})}\n\n"
+            if not complete_emitted:
+                await _mark_failed_async()
+                logger.error("[Chat] Streaming authorization failed: %s", type(exc).__name__)
+                try:
+                    yield _emit_error()
+                except Exception:
+                    pass
+            else:
+                logger.warning("[Chat] Post-completion stream error")
+        except asyncio.CancelledError:
+            _mark_failed_blocking()
+            raise
         except Exception as exc:
-            await asyncio.to_thread(_fail_idempotent_run, verified, body)
-            logger.error("[Chat] Streaming failed: %s", exc)
-            yield f"data: {json.dumps({'type': 'error', 'detail': 'An error occurred during generation.'})}\n\n"
+            if not complete_emitted:
+                await _mark_failed_async()
+                logger.error("[Chat] Streaming failed: %s", type(exc).__name__)
+                try:
+                    yield _emit_error()
+                except Exception:
+                    pass
+            else:
+                logger.warning("[Chat] Post-completion stream error: %s", type(exc).__name__)
+        finally:
+            if _claim_needs_fail():
+                _mark_failed_blocking()
 
     return StreamingResponse(
         event_stream(),

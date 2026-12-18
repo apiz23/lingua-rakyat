@@ -41,10 +41,16 @@ def anonymous_body():
 def test_anonymous_buffered_question_is_answered_without_persistence_or_eval(
     client, monkeypatch, answer_result
 ):
+    from routers import eval as eval_router
+
     monkeypatch.setattr(chat, "answer_question", lambda **_kwargs: answer_result)
     monkeypatch.setattr(chat, "_authorize_ask_documents", lambda verified, body: ([], {}))
     monkeypatch.setattr(chat, "insert_chat_message", lambda *_args: pytest.fail("anonymous history persisted"))
-    monkeypatch.setattr(chat, "_record_eval", lambda *_args: pytest.fail("anonymous Q&A copied to evaluation"))
+    monkeypatch.setattr(
+        eval_router._evaluator,
+        "record",
+        lambda *_args, **_kwargs: pytest.fail("anonymous Q&A copied to evaluation"),
+    )
 
     response = client.post("/api/chat/ask", json=anonymous_body())
 
@@ -55,6 +61,8 @@ def test_anonymous_buffered_question_is_answered_without_persistence_or_eval(
 def test_anonymous_streaming_question_is_answered_without_persistence_or_eval(
     client, monkeypatch
 ):
+    from routers import eval as eval_router
+
     events = [
         {"type": "token", "text": "Provisional text"},
         {
@@ -67,7 +75,11 @@ def test_anonymous_streaming_question_is_answered_without_persistence_or_eval(
     monkeypatch.setattr(chat, "stream_answer_question", lambda **_kwargs: iter(events))
     monkeypatch.setattr(chat, "_authorize_ask_documents", lambda verified, body: ([], {}))
     monkeypatch.setattr(chat, "insert_chat_message", lambda *_args: pytest.fail("anonymous history persisted"))
-    monkeypatch.setattr(chat, "_record_eval", lambda *_args: pytest.fail("anonymous Q&A copied to evaluation"))
+    monkeypatch.setattr(
+        eval_router._evaluator,
+        "record",
+        lambda *_args, **_kwargs: pytest.fail("anonymous Q&A copied to evaluation"),
+    )
 
     response = client.post("/api/chat/ask-stream", json=anonymous_body())
 
@@ -76,15 +88,20 @@ def test_anonymous_streaming_question_is_answered_without_persistence_or_eval(
     assert "Verified final text" in response.text
 
 
-def test_signed_in_streaming_question_persists_final_answer_for_verified_owner(monkeypatch):
+def test_signed_in_streaming_question_persists_final_answer_without_eval(monkeypatch):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
+    from routers import eval as eval_router
 
     captured = []
     metric_records = []
     monkeypatch.setattr(chat, "insert_chat_message", lambda payload: captured.append(payload) or True)
     monkeypatch.setattr(chat, "_authorize_ask_documents", lambda verified, body: ([], {}))
-    monkeypatch.setattr(chat.evaluator, "record", lambda **kwargs: metric_records.append(kwargs))
+    monkeypatch.setattr(
+        eval_router._evaluator,
+        "record",
+        lambda **kwargs: metric_records.append(kwargs),
+    )
     monkeypatch.setattr(
         chat,
         "stream_answer_question",
@@ -110,4 +127,4 @@ def test_signed_in_streaming_question_persists_final_answer_for_verified_owner(m
     assert len(captured) == 1
     assert captured[0]["user_id"] == "user_alice"
     assert captured[0]["answer"] == "Verified final text"
-    assert len(metric_records) == 1
+    assert metric_records == []

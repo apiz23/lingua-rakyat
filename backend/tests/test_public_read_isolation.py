@@ -1,6 +1,8 @@
 import os
+import re
 import sys
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -335,3 +337,89 @@ def test_internal_evaluation_reads_require_researcher_authorization(
     allowed = client.get(path)
     assert allowed.status_code == 200
     assert len(calls) >= 1
+
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+DOCUMENTS_RLS_MIGRATION = (
+    REPO_ROOT / "supabase" / "migrations" / "2026-12-18-harden-documents-rls.sql"
+)
+SCHEMA_SQL = REPO_ROOT / "supabase" / "schema.sql"
+
+
+def _compact_sql(path: Path) -> str:
+    return re.sub(r"\s+", " ", path.read_text().lower())
+
+
+def _granted_public_columns(path: Path) -> list[str]:
+    match = re.search(
+        r"grant\s+select\s*\((.*?)\)\s*on\s+table\s+public\.lr_documents\s+"
+        r"to\s+anon,\s*authenticated\s*;",
+        path.read_text(),
+        flags=re.IGNORECASE | re.DOTALL,
+    )
+    assert match, f"missing anon/authenticated column grant in {path}"
+    return [column.strip() for column in match.group(1).split(",")]
+
+
+def test_lr_documents_rls_migration_and_schema_match_public_read_contract():
+    for path in (DOCUMENTS_RLS_MIGRATION, SCHEMA_SQL):
+        sql = _compact_sql(path)
+        assert "alter table public.lr_documents enable row level security;" in sql
+        assert "revoke all on table public.lr_documents from anon, authenticated;" in sql
+        assert "create policy lr_documents_public_select on public.lr_documents" in sql
+        assert "for select to anon, authenticated" in sql
+        assert "visibility_scope = 'public'" in sql
+        assert "publication_status = 'published'" in sql
+        assert "status = 'ready'" in sql
+        assert "expires_at is null or expires_at > now()" in sql
+        assert "force row level security" not in sql
+        assert "notify pgrst, 'reload schema';" in sql
+
+    migration_columns = _granted_public_columns(DOCUMENTS_RLS_MIGRATION)
+    schema_columns = _granted_public_columns(SCHEMA_SQL)
+    assert migration_columns == schema_columns
+    assert migration_columns == list(documents.PUBLIC_CATALOGUE_COLUMNS)
+    assert {"storage_path", "public_url", "error_message"}.isdisjoint(migration_columns)
+    migration_text = DOCUMENTS_RLS_MIGRATION.read_text()
+    assert "LIVE POSTURE MUST STILL BE VERIFIED" in migration_text
+    assert "service_role" in migration_text
+    assert "bypass" in migration_text.lower()
+
+
+def test_catalogue_queries_use_explicit_public_columns_for_anon_only():
+    class CapturingCatalogClient:
+        def __init__(self):
+            self.columns = None
+            self.filters = []
+
+        def table(self, name):
+            self.filters.append(("table", name))
+            return self
+
+        def select(self, columns):
+            self.columns = columns
+            return self
+
+        def order(self, *_args, **_kwargs):
+            return self
+
+        def eq(self, field, value):
+            self.filters.append(("eq", field, value))
+            return self
+
+        def limit(self, *_args, **_kwargs):
+            return self
+
+        def execute(self):
+            return SimpleNamespace(data=[])
+
+    client = CapturingCatalogClient()
+    documents._query_catalogue(client, "doc-1", admin=False)
+    assert client.columns == ",".join(documents.PUBLIC_CATALOGUE_COLUMNS)
+    assert "storage_path" not in client.columns
+    assert "public_url" not in client.columns
+    assert "error_message" not in client.columns
+    assert ("eq", "id", "doc-1") in client.filters
+
+    documents._query_catalogue(client, "doc-1", admin=True)
+    assert client.columns == "*"

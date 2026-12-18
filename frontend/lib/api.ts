@@ -28,13 +28,19 @@ import {
   getCachedHistory,
 } from "@/lib/offline-cache"
 import { consumeChatSse } from "@/lib/chat-stream"
-import { authorizedFetch, publicFetch, resolveApiUrl } from "@/lib/http"
+import {
+  ApiRateLimitError,
+  ApiTransportError,
+  authorizedFetch,
+  publicFetch,
+  resolveApiUrl,
+} from "@/lib/http"
 
 function apiBase(): string {
   return resolveApiUrl("")
 }
 
-class HistoryAuthorizationError extends Error {
+export class HistoryAuthorizationError extends Error {
   constructor() {
     super("Sign in to access saved chat history")
     this.name = "HistoryAuthorizationError"
@@ -210,8 +216,8 @@ export async function clearChatHistory(params: {
 }
 
 
-export async function getEvalReport(): Promise<EvalReport> {
-  const res = await apiFetch(`${apiBase()}/api/eval/report`)
+export async function getEvalReport(signal?: AbortSignal): Promise<EvalReport> {
+  const res = await apiFetch(`${apiBase()}/api/eval/report`, { signal })
   if (!res.ok) throw new Error("Failed to fetch evaluation report")
   return parseJson(res, EvalReportSchema)
 }
@@ -313,6 +319,7 @@ export async function askQuestionStream(
   chatHistory?: Array<{ question: string; answer: string }>,
   documentIds?: string[],
   uiLanguage: "en" | "ms" | "zh" = "en",
+  idempotencyKey?: string,
 ): Promise<void> {
   const runOfflineFallback = () => {
     const messages = {
@@ -339,11 +346,23 @@ export async function askQuestionStream(
         bypass_cache: bypassCache,
         chat_history: chatHistory ?? [],
         document_ids: documentIds ?? [],
+        ...(idempotencyKey ? { idempotency_key: idempotencyKey } : {}),
       }),
       signal,
     })
   } catch (error) {
-    if (signal?.aborted) throw error
+    if (
+      signal?.aborted ||
+      (error instanceof DOMException && error.name === "AbortError")
+    ) {
+      throw error
+    }
+    if (
+      error instanceof ApiRateLimitError ||
+      error instanceof ApiTransportError
+    ) {
+      throw error
+    }
     runOfflineFallback()
     return
   }
@@ -569,13 +588,15 @@ export async function submitAnswerFeedback(
   }
 }
 
-export async function getShare(slug: string): Promise<SharedAnswer | null> {  try {
-    const res = await publicFetch(`${apiBase()}/api/v1/public/shares/${encodeURIComponent(slug)}`)
-    if (!res.ok) return null
-    return parseJson(res, SharedAnswerSchema)
-  } catch {
-    return null
+export async function getShare(slug: string): Promise<SharedAnswer | null> {
+  const res = await publicFetch(
+    `${apiBase()}/api/v1/public/shares/${encodeURIComponent(slug)}`
+  )
+  if (res.status === 404) return null
+  if (!res.ok) {
+    throw new Error(await errorDetail(res, "Failed to load shared answer"))
   }
+  return parseJson(res, SharedAnswerSchema)
 }
 
 export type MyShare = z.infer<typeof MyShareSchema>

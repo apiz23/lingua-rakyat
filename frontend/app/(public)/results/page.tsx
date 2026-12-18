@@ -20,6 +20,7 @@ import {
   Zap,
 } from "lucide-react"
 import { getEvalReport, type EvalReport } from "@/lib/api"
+import { useAuth } from "@clerk/nextjs"
 import { useLanguage } from "@/components/language-provider"
 import { Instrument_Serif } from "next/font/google"
 import PageIntro from "@/components/page-intro"
@@ -97,7 +98,7 @@ function ComplianceRow({
   title: string
   description: string
   status: string
-  variant?: "success" | "warning"
+  variant?: "success" | "warning" | "neutral"
 }) {
   return (
     <div className="flex flex-col justify-between gap-4 p-4 sm:flex-row sm:items-center">
@@ -129,17 +130,44 @@ export default function ResultsPage() {
   const t = useTranslations()
 
   const { language } = useLanguage()
-  const [report, setReport] = useState<EvalReport | null>(null)
-  const [requestFailed, setRequestFailed] = useState(false)
+  const { isLoaded: authLoaded, isSignedIn, userId } = useAuth()
   const [attempt, setAttempt] = useState(0)
-  const [loading, setLoading] = useState(true)
+  const requestKey = `${authLoaded ? "loaded" : "pending"}:${isSignedIn ? "in" : "out"}:${userId ?? ""}:${attempt}`
+  const [requestState, setRequestState] = useState<{
+    key: string
+    status: "idle" | "loading" | "ok" | "failed"
+    report: EvalReport | null
+  }>({ key: "", status: "idle", report: null })
 
   useEffect(() => {
-    getEvalReport()
-      .then(setReport)
-      .catch(() => setRequestFailed(true))
-      .finally(() => setLoading(false))
-  }, [attempt])
+    if (!authLoaded || !isSignedIn) return
+    const controller = new AbortController()
+    getEvalReport(controller.signal)
+      .then((next) => {
+        if (controller.signal.aborted) return
+        setRequestState({ key: requestKey, status: "ok", report: next })
+      })
+      .catch(() => {
+        if (controller.signal.aborted) return
+        setRequestState({ key: requestKey, status: "failed", report: null })
+      })
+    return () => controller.abort()
+  }, [attempt, authLoaded, isSignedIn, requestKey])
+
+  const currentRequest =
+    requestState.key === requestKey
+      ? requestState
+      : {
+          key: requestKey,
+          status:
+            !authLoaded || !isSignedIn
+              ? ("idle" as const)
+              : ("loading" as const),
+          report: null,
+        }
+  const report = currentRequest.report
+  const loading = currentRequest.status === "loading"
+  const requestFailed = currentRequest.status === "failed"
 
   const copy =
     language === "ms"
@@ -147,8 +175,8 @@ export default function ResultsPage() {
           eyebrow: "Lingua Rakyat · RISE 2026",
           heading: "Pameran Projek",
           subtitle:
-            "Memperluas Akses kepada Perkhidmatan Kerajaan Melalui AI Pelbagai Bahasa. Metrik langsung diambil daripada sistem penilaian secara masa nyata.",
-          loadingMetrics: "Memuatkan metrik langsung…",
+            "Memperluas Akses kepada Perkhidmatan Kerajaan Melalui AI Pelbagai Bahasa. Metrik penilaian dipaparkan hanya apabila data berukuran tersedia untuk akaun ini.",
+          loadingMetrics: "Memuatkan metrik penilaian…",
           liveQueries: (n: number) => `Langsung — ${n} pertanyaan direkodkan`,
           quickLinksWorkspaceTitle: "Ruang Kerja",
           quickLinksWorkspaceDesc:
@@ -160,10 +188,10 @@ export default function ResultsPage() {
           quickLinksDocsBtn: "Urus Dokumen",
           quickLinksEvalTitle: "Penilaian",
           quickLinksEvalDesc:
-            "Jalankan suite ujian ROUGE/BLEU dan lihat skor penanda aras langsung.",
+            "Jalankan suite ujian ROUGE/BLEU dan lihat skor penanda aras.",
           quickLinksEvalBtn: "Papan Pemuka Penilaian",
           qualityMetricsEyebrow: "Metrik Kualiti",
-          qualityMetricsHeading: "Metrik Prestasi Langsung",
+          qualityMetricsHeading: "Metrik Penilaian",
           metricRougeTitle: "ROUGE-1 F1",
           metricRougeDesc:
             "Pertindihan perkataan berbanding jawapan rujukan. Julat RAG biasa: 0.10–0.30.",
@@ -183,9 +211,17 @@ export default function ResultsPage() {
             "Kependaman respons hujung ke hujung (carian + pemeringkatan + penjanaan).",
           runBenchmark: "Jalankan penanda aras →",
           askQuestions: "Tanya soalan untuk markah →",
+          noMeasurement: "Belum diukur",
+          metricsUnavailable:
+            "Metrik penilaian tidak tersedia buat masa ini. Nilai sasaran bukan keputusan yang diukur.",
+          signedOutMetrics:
+            "Log masuk dengan akaun penilaian yang dibenarkan untuk melihat metrik berukuran. Nilai sasaran di bawah bukan keputusan yang diukur.",
+          signIn: "Log masuk",
           featuresEyebrow: "Senarai Semak Ciri",
           featuresHeading: "Keupayaan Sistem",
-          fulfilled: "TERPENUHI",
+          capabilitiesNote:
+            "Ciri-ciri ini dibina dalam prototaip; senarai semak ialah penerangan produk, bukan audit bebas atau jaminan.",
+          capabilityStatus: "DILAKSANAKAN",
           features: [
             {
               title: "RAG Pelbagai Bahasa",
@@ -268,8 +304,8 @@ export default function ResultsPage() {
           eyebrow: "Lingua Rakyat · RISE 2026",
           heading: "Project Showcase",
           subtitle:
-            "Democratizing Access to Government Services Through Multilingual AI. Live metrics pull from the evaluation backend in real time.",
-          loadingMetrics: "Loading live metrics…",
+            "Democratizing Access to Government Services Through Multilingual AI. Evaluation metrics are shown only when measured data is available to this account.",
+          loadingMetrics: "Loading evaluation metrics…",
           liveQueries: (n: number) => `Live — ${n} queries recorded`,
           quickLinksWorkspaceTitle: "Workspace",
           quickLinksWorkspaceDesc:
@@ -281,10 +317,10 @@ export default function ResultsPage() {
           quickLinksDocsBtn: "Manage Documents",
           quickLinksEvalTitle: "Evaluation",
           quickLinksEvalDesc:
-            "Run ROUGE/BLEU test suite and view live benchmark scores.",
+            "Run ROUGE/BLEU test suite and view benchmark scores.",
           quickLinksEvalBtn: "Evaluation Dashboard",
           qualityMetricsEyebrow: "Quality Metrics",
-          qualityMetricsHeading: "Live Performance Metrics",
+          qualityMetricsHeading: "Evaluation Metrics",
           metricRougeTitle: "ROUGE-1 F1",
           metricRougeDesc:
             "Word overlap vs ground truth answers. Normal RAG range: 0.10–0.30.",
@@ -303,9 +339,17 @@ export default function ResultsPage() {
             "End-to-end response latency (retrieval + reranking + generation).",
           runBenchmark: "Run benchmark →",
           askQuestions: "Ask questions to score →",
+          noMeasurement: "Not measured yet",
+          metricsUnavailable:
+            "Evaluation metrics are currently unavailable. Target values are not measured results.",
+          signedOutMetrics:
+            "Sign in with an authorised evaluation account to view measured metrics. Targets below are not measured results.",
+          signIn: "Sign in",
           featuresEyebrow: "Feature Checklist",
           featuresHeading: "System Capabilities",
-          fulfilled: "FULFILLED",
+          capabilitiesNote:
+            "These capabilities are built into this prototype; this checklist is a product description, not an independent audit or guarantee.",
+          capabilityStatus: "IMPLEMENTED",
           features: [
             {
               title: "Multilingual RAG",
@@ -390,11 +434,11 @@ export default function ResultsPage() {
   const rougeVal =
     hasMetrics && report!.generation_quality
       ? report!.generation_quality.avg_rouge1_f1.toFixed(3)
-      : copy.runBenchmark
+      : copy.noMeasurement
   const bleuVal =
     hasMetrics && report!.generation_quality
       ? report!.generation_quality.avg_bleu.toFixed(3)
-      : copy.runBenchmark
+      : copy.noMeasurement
   const readabilityVal = hasMetrics
     ? t("{value} (target ≤ 6)", {
         value: report!.readability.avg_fk_grade.toFixed(1),
@@ -411,7 +455,7 @@ export default function ResultsPage() {
           value: pct(report!.faithfulness!.avg_faithfulness_score),
           count: report!.faithfulness!.scored_queries,
         })
-      : copy.askQuestions
+      : copy.noMeasurement
   const latencyVal = hasMetrics
     ? `p50 ${report!.latency.p50_ms}ms · p95 ${report!.latency.p95_ms}ms`
     : t("Target < 3s")
@@ -467,19 +511,26 @@ export default function ResultsPage() {
           {copy.sdgHeading}
         </a>
       </nav>
+      {authLoaded && !isSignedIn && !loading && (
+        <div
+          role="status"
+          className="mb-6 rounded-lg border border-border bg-muted/30 p-4"
+        >
+          <p className="text-sm text-muted-foreground">
+            {copy.signedOutMetrics}
+          </p>
+          <Button asChild variant="outline" size="sm" className="mt-3">
+            <Link href="/sign-in">{copy.signIn}</Link>
+          </Button>
+        </div>
+      )}
       {requestFailed && (
         <div
           role="alert"
           className="mb-6 rounded-lg border border-border bg-muted/30 p-4"
         >
           <p className="text-sm text-muted-foreground">
-            {language === "ms"
-              ? t(
-                  "Metrik langsung tidak tersedia. Nilai sasaran bukan keputusan yang diukur."
-                )
-              : t(
-                  "Live metrics are unavailable. Target values are not measured results."
-                )}
+            {copy.metricsUnavailable}
           </p>
           <Button
             type="button"
@@ -487,8 +538,6 @@ export default function ResultsPage() {
             size="sm"
             className="mt-3"
             onClick={() => {
-              setRequestFailed(false)
-              setLoading(true)
               setAttempt((value) => value + 1)
             }}
           >
@@ -634,11 +683,14 @@ export default function ResultsPage() {
         id="capabilities"
         tabIndex={-1}
         style={{ scrollMarginTop: "6rem" }}
-        className="mb-5 flex items-center font-heading text-2xl font-semibold text-foreground"
+        className="mb-3 flex items-center font-heading text-2xl font-semibold text-foreground"
       >
         <CheckCircle2 className="mr-2 h-5 w-5 text-primary" />
         {copy.featuresHeading}
       </h2>
+      <p className="mb-5 max-w-3xl text-sm text-muted-foreground">
+        {copy.capabilitiesNote}
+      </p>
       <div className="mb-12 overflow-hidden rounded-2xl border border-border bg-card">
         <div className="divide-y divide-border">
           {copy.features.map((f) => (
@@ -646,7 +698,8 @@ export default function ResultsPage() {
               key={f.title}
               title={f.title}
               description={f.desc}
-              status={copy.fulfilled}
+              status={copy.capabilityStatus}
+              variant="neutral"
             />
           ))}
         </div>

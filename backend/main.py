@@ -60,6 +60,16 @@ from api.v1.router import router as api_v1_router
 from utils.auth import get_supabase
 
 
+def _api_docs_enabled() -> bool:
+    """Expose interactive docs locally by default; disable in production."""
+    raw = os.getenv("ENABLE_API_DOCS")
+    if raw is None or not raw.strip():
+        return True
+    return raw.strip().lower() in {"1", "true", "yes", "on"}
+
+
+ENABLE_API_DOCS = _api_docs_enabled()
+
 app = FastAPI(
     title="Lingua Rakyat — Multilingual RAG Backend",
     description=(
@@ -67,8 +77,9 @@ app = FastAPI(
         "in Malay, English, or Chinese. Powered by RAG + Cohere multilingual embeddings."
     ),
     version="2.0.0",
-    docs_url="/docs",
-    redoc_url="/redoc",
+    docs_url="/docs" if ENABLE_API_DOCS else None,
+    redoc_url="/redoc" if ENABLE_API_DOCS else None,
+    openapi_url="/openapi.json" if ENABLE_API_DOCS else None,
 )
 
 

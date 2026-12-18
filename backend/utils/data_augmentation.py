@@ -6,6 +6,7 @@ import logging
 import os
 import re
 import time
+from collections import OrderedDict
 from typing import Optional
 
 import requests
@@ -84,7 +85,8 @@ class QueryAugmenter:
     def __init__(self):
         self.groq_key = os.getenv("GROQ_API_KEY")
         self.groq_model = os.getenv("GROQ_AUGMENT_MODEL", os.getenv("GROQ_MODEL_FAST", "llama-3.1-8b-instant"))
-        self._cache: dict[str, list[tuple[str, str]]] = {}
+        # Bounded query-variant cache; never log raw query/translation text.
+        self._cache: OrderedDict[str, list[tuple[str, str]]] = OrderedDict()
         self._rate_limited_until = 0.0
         self._last_call_failed = False
 
@@ -163,7 +165,7 @@ class QueryAugmenter:
             translated = self.translate_query(query, lang)
             if translated:
                 variants[lang] = translated
-                logger.info("[Augment] Translated to %s: %s", lang, translated[:60])
+                logger.info("[Augment] Translated variant lang=%s chars=%d", lang, len(translated))
             elif self._last_call_failed:
                 logger.warning("[Augment] Stopping further translations after failure")
                 break
@@ -177,9 +179,16 @@ class QueryAugmenter:
             paraphrase = self.paraphrase_query(query, source_lang)
             if paraphrase:
                 variants[f"paraphrase_{source_lang}"] = paraphrase
-                logger.info("[Augment] Paraphrase: %s", paraphrase[:60])
+                logger.info(
+                    "[Augment] Paraphrase variant lang=%s chars=%d",
+                    source_lang,
+                    len(paraphrase),
+                )
 
         self._cache[cache_key] = [(key, text) for key, text in variants.items() if key != source_lang]
+        self._cache.move_to_end(cache_key)
+        while len(self._cache) > 500:
+            self._cache.popitem(last=False)
         return variants
 
     def augment_test_dataset(self, base_cases: list[dict]) -> list[dict]:

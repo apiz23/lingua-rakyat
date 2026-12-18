@@ -34,8 +34,23 @@ services:
         value: groq
       - key: CLERK_ISSUER
         sync: false
+      - key: CLERK_SECRET_KEY
+        sync: false
+      - key: CLERK_AUTHORIZED_PARTIES
+        sync: false
       - key: BACKEND_URL
         sync: false
+      # Forwarded headers are ignored unless the direct peer matches
+      # TRUSTED_PROXY_IPS or TRUST_PROXY_HEADERS=true is set explicitly for the
+      # verified ingress topology. Set TRUSTED_PROXY_IPS to the actual ingress
+      # CIDRs (comma-separated) before enabling header trust; false is the safe
+      # default for TRUST_PROXY_HEADERS.
+      - key: TRUSTED_PROXY_IPS
+        sync: false
+      - key: TRUST_PROXY_HEADERS
+        value: false
+      - key: ENABLE_API_DOCS
+        value: false
       - key: BOOTH_MODE
         value: false
       - key: TESSERACT_LANGS

@@ -21,7 +21,8 @@ const params = { userId: "A", anonUserId: "anon", documentId: "d", documentName:
 
 test("mobile 401 does not retry as anonymous", async () => {
   let calls = 0
-  const api = load(async () => { calls += 1; return { status: 401 } }, async () => ({ Authorization: "Bearer test" }))
+  const authHeader = async () => ({ headers: { Authorization: "Bearer test" }, expired: false })
+  const api = load(async () => { calls += 1; return { status: 401 } }, authHeader)
   await assert.rejects(api.askQuestionStream(params, () => {}), (error) => {
     assert.equal(error.name, "AuthRequiredError")
     assert.match(error.message, /sign in again/i)
@@ -33,10 +34,11 @@ test("mobile 401 does not retry as anonymous", async () => {
 test("mobile cancellation ignores late stream events", async () => {
   let read
   let cancelled = false
+  const authHeader = async () => ({ headers: { Authorization: "Bearer test" }, expired: false })
   const api = load(async () => ({ status: 200, ok: true, body: { getReader: () => ({
     read: () => new Promise((resolve) => { read = resolve }),
     cancel: async () => { cancelled = true }, releaseLock() {},
-  }) } }), async () => ({ Authorization: "Bearer test" }))
+  }) } }), authHeader)
   const controller = new AbortController()
   const events = []
   const pending = api.askQuestionStream({ ...params, signal: controller.signal }, (event) => events.push(event))
@@ -50,11 +52,12 @@ test("mobile cancellation ignores late stream events", async () => {
 
 test("mobile does not treat an interrupted stream as a completed answer", async () => {
   let readCount = 0
+  const authHeader = async () => ({ headers: { Authorization: "Bearer test" }, expired: false })
   const api = load(async () => ({ status: 200, ok: true, body: { getReader: () => ({
     read: async () => readCount++ === 0
       ? { done: false, value: new TextEncoder().encode('data: {"type":"token","text":"partial"}\n\n') }
       : { done: true },
     cancel: async () => {}, releaseLock() {},
-  }) } }), async () => ({ Authorization: "Bearer test" }))
+  }) } }), authHeader)
   await assert.rejects(api.askQuestionStream(params, () => {}), /interrupted/i)
 })

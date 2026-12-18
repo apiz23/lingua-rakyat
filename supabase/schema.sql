@@ -274,6 +274,8 @@ revoke all on table public.admin_audit_log from anon, authenticated;
 
 
 alter table public.lr_documents
+  add column if not exists is_featured boolean default false,
+  add column if not exists agency varchar(20),
   add column if not exists source_url text,
   add column if not exists external_id text,
   add column if not exists checksum text,
@@ -390,3 +392,59 @@ create index if not exists ingestion_jobs_claim_idx
   on public.ingestion_jobs (status, next_retry_at, created_at);
 create index if not exists ingestion_jobs_lease_idx
   on public.ingestion_jobs (status, lease_expires_at);
+
+-- Harden public.lr_documents against direct PostgREST access. Mirrors
+-- supabase/migrations/2026-12-18-harden-documents-rls.sql; keep both in sync.
+-- Live deployed grants/RLS/policies must still be verified separately.
+alter table public.lr_documents enable row level security;
+
+revoke all on table public.lr_documents from anon, authenticated;
+
+grant select (
+  id,
+  name,
+  size_bytes,
+  chunk_count,
+  status,
+  uploaded_at,
+  is_featured,
+  agency,
+  visibility_scope,
+  publication_status,
+  source_id,
+  source_type,
+  owner_type,
+  owner_id,
+  approved_by,
+  approved_at,
+  published_at,
+  expires_at,
+  last_verified_at,
+  document_version,
+  current_revision
+) on table public.lr_documents to anon, authenticated;
+
+drop policy if exists lr_documents_public_select on public.lr_documents;
+create policy lr_documents_public_select on public.lr_documents
+  for select
+  to anon, authenticated
+  using (
+    visibility_scope = 'public'
+    and publication_status = 'published'
+    and status = 'ready'
+    and nullif(btrim(source_id), '') is not null
+    and nullif(btrim(source_type), '') is not null
+    and owner_type in ('system', 'operator', 'telegram_chat')
+    and (owner_type <> 'telegram_chat' or nullif(btrim(owner_id), '') is not null)
+    and nullif(btrim(approved_by), '') is not null
+    and approved_at is not null
+    and published_at is not null
+    and approved_at <= published_at
+    and published_at <= now()
+    and last_verified_at is not null
+    and last_verified_at <= now()
+    and (expires_at is null or expires_at > now())
+    and current_revision > 0
+  );
+
+notify pgrst, 'reload schema';

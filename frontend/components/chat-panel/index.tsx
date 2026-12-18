@@ -8,6 +8,7 @@ import {
   DEFAULT_CHAT_MODEL_ID,
   Document,
   GROQ_MODELS,
+  HistoryAuthorizationError,
   askQuestionStream,
   clearChatHistory,
   getChatHistory,
@@ -90,6 +91,16 @@ function shortModelLabel(modelId: string): string {
   const known = GROQ_MODELS.find((m) => m.id === modelId)
   if (known) return known.label
   return modelId
+}
+
+function makeIdempotencyKey(): string {
+  if (
+    typeof crypto !== "undefined" &&
+    typeof crypto.randomUUID === "function"
+  ) {
+    return crypto.randomUUID()
+  }
+  return `lr-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`
 }
 
 interface ChatPanelProps {
@@ -202,6 +213,7 @@ export default function ChatPanel({
   const [sessionId, setSessionId] = useState("")
   const [readyDocs, setReadyDocs] = useState<Document[]>([])
   const readyDocIds = readyDocs.map((d) => d.id)
+  const allDocsCount = Math.min(readyDocIds.length, 20)
   const [mentionDoc, setMentionDoc] = useState<Document | null>(null)
   const [mentionQuery, setMentionQuery] = useState<string | null>(null)
   const [mentionIndex, setMentionIndex] = useState(0)
@@ -209,6 +221,8 @@ export default function ChatPanel({
   const [documentHistory, setDocumentHistory] = useState<ChatHistoryMessage[]>(
     []
   )
+  const threads = buildThreads(documentHistory)
+  const hasSavedHistory = threads.length > 0
 
   const [selectedPopoverModel, setSelectedPopoverModel] =
     useLocalStorageString("lr-chat-model", DEFAULT_CHAT_MODEL_ID, (raw) =>
@@ -418,6 +432,10 @@ export default function ChatPanel({
   }, [initialQuestion, selectedDoc, userId, sessionId])
 
   useEffect(() => {
+    if (!selectedDoc || !hasSavedHistory) setShowHistory(false)
+  }, [selectedDoc, hasSavedHistory])
+
+  useEffect(() => {
     if (!selectedDoc || !userId || !sessionId) return
 
     historyAbortRef.current?.abort()
@@ -444,6 +462,14 @@ export default function ChatPanel({
       .catch((error) => {
         if (!active || controller.signal.aborted) return
         if (error instanceof Error && error.name === "AbortError") return
+        if (
+          error instanceof HistoryAuthorizationError ||
+          (error instanceof Error &&
+            error.name === "HistoryAuthorizationError")
+        ) {
+          setDocumentHistory([])
+          return
+        }
         setMessages([])
         toast.error(copy.historyLoadError, {
           description: error instanceof Error ? error.message : copy.retryLater,
@@ -530,7 +556,7 @@ export default function ChatPanel({
       const multiDocIds = mentionDoc
         ? [mentionDoc.id]
         : askAllDocs && readyDocIds.length > 1
-          ? Array.from(new Set([selectedDoc.id, ...readyDocIds]))
+          ? Array.from(new Set([selectedDoc.id, ...readyDocIds])).slice(0, 20)
           : []
 
       await askQuestionStream(
@@ -781,7 +807,8 @@ export default function ChatPanel({
         requestLifetime.signal,
         chatHistory, // multi-turn context
         multiDocIds, // multi-document scope (empty = single doc)
-        language
+        language,
+        userId.startsWith("user_") ? makeIdempotencyKey() : undefined
       )
     } catch (error) {
       if (!requestLifetime.current()) return
@@ -1002,7 +1029,6 @@ export default function ChatPanel({
     }
   }
 
-  const threads = buildThreads(documentHistory)
   const chatStatus = loading ? "streaming" : "ready"
 
   const docPublicUrl = selectedDoc?.public_url ?? null
@@ -1012,7 +1038,7 @@ export default function ChatPanel({
     <div className="flex h-full min-h-0 bg-background">
       <AiChat status={chatStatus} className="h-full min-w-0 flex-1 font-sans">
         <AiChatBody className="min-h-0">
-          {selectedDoc && showHistory ? (
+          {selectedDoc && showHistory && hasSavedHistory ? (
             <div className="mx-auto w-full max-w-5xl px-4 pt-3 sm:px-10 sm:pt-6">
               <AnimatePresence>
                 <ThreadHistoryPanel
@@ -1168,7 +1194,7 @@ export default function ChatPanel({
                           ? t("PDF · {value0} · {value1} ({value2})", {
                               value0: copy.ready,
                               value1: copy.allDocsBadge,
-                              value2: readyDocIds.length,
+                              value2: allDocsCount,
                             })
                           : t("PDF · {value0}", { value0: copy.ready })
                         : copy.noDocDesc}
@@ -1198,7 +1224,7 @@ export default function ChatPanel({
                           {mentionDoc
                             ? `@${mentionDoc.name}`
                             : askAllDocs
-                              ? `${copy.allDocsBadge} · ${readyDocIds.length}`
+                              ? `${copy.allDocsBadge} · ${allDocsCount}`
                               : copy.scopeOneShort}
                         </span>
                         <ChevronDown className="h-3 w-3 shrink-0 opacity-60" />
@@ -1223,7 +1249,7 @@ export default function ChatPanel({
                         >
                           <Library className="h-3.5 w-3.5 shrink-0 text-primary" />
                           <span className="flex-1">
-                            {copy.askAll} ({readyDocIds.length})
+                            {copy.askAll} ({allDocsCount})
                           </span>
                           {!mentionDoc && askAllDocs ? (
                             <Check className="h-3.5 w-3.5 shrink-0 text-primary" />
@@ -1333,14 +1359,18 @@ export default function ChatPanel({
                     <DropdownMenuLabel>{copy.options}</DropdownMenuLabel>
                     <DropdownMenuSeparator />
 
-                    <DropdownMenuItem
-                      onClick={() => setShowHistory((prev) => !prev)}
-                    >
-                      <History className="mr-2 h-4 w-4" />
-                      {showHistory ? copy.hideHistory : copy.history}
-                    </DropdownMenuItem>
+                    {hasSavedHistory ? (
+                      <>
+                        <DropdownMenuItem
+                          onClick={() => setShowHistory((prev) => !prev)}
+                        >
+                          <History className="mr-2 h-4 w-4" />
+                          {showHistory ? copy.hideHistory : copy.history}
+                        </DropdownMenuItem>
 
-                    <DropdownMenuSeparator />
+                        <DropdownMenuSeparator />
+                      </>
+                    ) : null}
 
                     <DropdownMenuItem
                       onClick={() => setSimpleMode((prev) => !prev)}

@@ -102,6 +102,52 @@ def resolve_permissions(actor: Actor) -> frozenset[str]:
         raise RoleSourceUnavailable("No trusted role provider is available") from exc
 
 
+def _resolve_actor_email(subject: str, token_email: object) -> Optional[str]:
+    """Resolve a verified email when available without breaking sign-in.
+
+    The verified subject is the identity boundary; email is only used for
+    server-side role lookup. A missing CLERK_SECRET_KEY or a Clerk API error
+    must not turn an ordinary signed-in request into a 503, so fall back to a
+    signed token email claim (if present) and leave email unresolved otherwise.
+    Permission checks still fail closed when no role can be resolved.
+    """
+    claim_email = (
+        token_email.strip().lower()
+        if isinstance(token_email, str) and token_email.strip()
+        else None
+    )
+    secret = (os.getenv("CLERK_SECRET_KEY") or "").strip().strip('"').strip("'")
+    if not secret:
+        # Signed token claims are the only available source when the server
+        # credential is absent. Roles still require a matching server-side row.
+        return claim_email
+
+    try:
+        from utils.auth import verified_account_email
+
+        verified = verified_account_email(subject)
+    except RuntimeError as exc:
+        # Fail closed for role resolution when the server credential exists but
+        # Clerk email verification is unavailable. Ordinary citizen routes do
+        # not use email/roles, so this does not 503 sign-in.
+        logger.warning(
+            "[Auth] Verified email lookup unavailable: %s", type(exc).__name__
+        )
+        return None
+    except Exception as exc:
+        logger.warning(
+            "[Auth] Verified email lookup failed: %s", type(exc).__name__
+        )
+        return None
+
+    if isinstance(verified, str) and verified.strip():
+        return verified.strip().lower()
+    # When the server credential is present, an explicit empty result means
+    # Clerk did not expose a verified primary email; do not trust an
+    # unverified token claim in its place.
+    return None
+
+
 def get_actor(request: Request) -> Actor:
     """Resolve the request principal. Missing header = anonymous."""
     try:
@@ -111,17 +157,14 @@ def get_actor(request: Request) -> Actor:
     if token is None:
         return ANONYMOUS
     subject = None
+    email: Optional[str] = None
     for attempt in range(2):
         try:
             from utils.auth import verify_clerk_claims
 
             claims = verify_clerk_claims(token)
             subject = claims.get("sub")
-            email = claims.get("email")
-            if os.getenv("CLERK_SECRET_KEY") or not isinstance(email, str) or not email.strip():
-                from utils.auth import verified_account_email
-
-                email = verified_account_email(subject)
+            email = _resolve_actor_email(str(subject), claims.get("email"))
             break
         except jwt.exceptions.PyJWKClientConnectionError as exc:
             if attempt == 0:
@@ -138,9 +181,9 @@ def get_actor(request: Request) -> Actor:
             raise HTTPException(
                 status_code=503, detail="Sign-in verification unavailable"
             ) from exc
-    if not subject or not subject.strip():
+    if not isinstance(subject, str) or not subject.strip():
         raise HTTPException(status_code=401, detail="Invalid or expired token")
-    return Actor(ActorKind.CITIZEN, subject.strip(), email.strip().lower() if isinstance(email, str) and email.strip() else None)
+    return Actor(ActorKind.CITIZEN, subject.strip(), email)
 
 
 def require_authenticated(actor: Actor = Depends(get_actor)) -> Actor:

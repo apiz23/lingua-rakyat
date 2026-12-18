@@ -2,6 +2,7 @@
 
 import os
 import sys
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -115,6 +116,39 @@ def test_store_outage_fails_closed():
         idempotency.claim_run(
             Client(fail=True), actor_id="user_1", idempotency_key="k1", fingerprint="fp"
         )
+
+
+def test_stale_in_progress_run_is_reclaimed(monkeypatch):
+    monkeypatch.setenv("ANSWER_RUN_STALE_SECONDS", "60")
+    old = (datetime.now(timezone.utc) - timedelta(minutes=5)).isoformat()
+    client = Client([{
+        "actor_id": "user_1",
+        "idempotency_key": "k1",
+        "request_fingerprint": "fp",
+        "status": "in_progress",
+        "updated_at": old,
+    }])
+    claim = idempotency.claim_run(
+        client, actor_id="user_1", idempotency_key="k1", fingerprint="fp"
+    )
+    assert claim.state == "new"
+    assert client.rows[0]["status"] == "in_progress"
+    assert client.rows[0]["updated_at"] != old
+
+
+def test_recent_in_progress_run_is_not_reclaimed(monkeypatch):
+    monkeypatch.setenv("ANSWER_RUN_STALE_SECONDS", "60")
+    client = Client([{
+        "actor_id": "user_1",
+        "idempotency_key": "k1",
+        "request_fingerprint": "fp",
+        "status": "in_progress",
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    }])
+    claim = idempotency.claim_run(
+        client, actor_id="user_1", idempotency_key="k1", fingerprint="fp"
+    )
+    assert claim.state == "in_progress"
 
 
 def test_fingerprint_is_stable_and_order_independent():

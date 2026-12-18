@@ -1,6 +1,8 @@
+import subprocess
 import sys, os
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
+import pytest
 from unittest.mock import MagicMock, patch
 from utils.voice_helpers import transcribe_audio, text_to_speech
 
@@ -78,3 +80,53 @@ def test_text_to_speech_returns_none_on_quota_exceeded():
         result = text_to_speech("some text")
 
     assert result is None
+
+
+def test_voice_helpers_import_without_provider_keys(tmp_path):
+    backend_dir = os.path.dirname(os.path.dirname(__file__))
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if key not in {"GROQ_API_KEY", "ELEVENLABS_API_KEY"}
+    }
+    env["PYTHONPATH"] = backend_dir
+
+    result = subprocess.run(
+        [sys.executable, "-c", "import utils.voice_helpers; import routers.voice"],
+        cwd=str(tmp_path),
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+
+    assert result.returncode == 0, result.stderr
+
+
+def test_missing_groq_key_fails_only_when_transcribing(monkeypatch):
+    import utils.voice_helpers as voice_helpers
+
+    monkeypatch.setattr(voice_helpers, "_groq_client", None)
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    monkeypatch.setattr(
+        voice_helpers,
+        "Groq",
+        lambda **_kwargs: pytest.fail("Groq client must not be constructed without a key"),
+    )
+
+    with pytest.raises(voice_helpers.TranscriptionError, match="GROQ_API_KEY"):
+        voice_helpers.transcribe_audio(b"audio", "recording.webm")
+
+
+def test_missing_elevenlabs_key_fails_only_when_speaking(monkeypatch):
+    import utils.voice_helpers as voice_helpers
+
+    monkeypatch.setattr(voice_helpers, "_elevenlabs_client", None)
+    monkeypatch.delenv("ELEVENLABS_API_KEY", raising=False)
+    monkeypatch.setattr(
+        voice_helpers,
+        "ElevenLabs",
+        lambda **_kwargs: pytest.fail("ElevenLabs client must not be constructed without a key"),
+    )
+
+    with pytest.raises(RuntimeError, match="ELEVENLABS_API_KEY"):
+        voice_helpers.text_to_speech("hello")

@@ -28,17 +28,17 @@ const markdownComponents: Partial<Components> = {
     </h1>
   ),
   h2: (props) => (
-    <h2 className="mt-4 mb-3 text-lg font-semibold text-foreground/90 first:mt-0">
+    <h2 className="mt-4 mb-3 text-lg font-semibold text-foreground first:mt-0">
       {props.children}
     </h2>
   ),
   h3: (props) => (
-    <h3 className="mt-3 mb-2 text-base font-medium text-foreground/80">
+    <h3 className="mt-3 mb-2 text-base font-semibold text-foreground">
       {props.children}
     </h3>
   ),
   p: (props) => (
-    <p className="mb-3 text-sm leading-relaxed text-foreground/80 last:mb-0">
+    <p className="mb-3 text-sm leading-relaxed text-foreground last:mb-0">
       {props.children}
     </p>
   ),
@@ -53,12 +53,12 @@ const markdownComponents: Partial<Components> = {
     </ol>
   ),
   li: (props) => (
-    <li className="text-sm leading-relaxed text-foreground/80">
+    <li className="text-sm leading-relaxed text-foreground">
       {props.children}
     </li>
   ),
   blockquote: (props) => (
-    <blockquote className="my-4 rounded-r-lg bg-primary/5 py-2 pr-4 pl-4 text-sm text-foreground/70 italic">
+    <blockquote className="my-4 rounded-r-lg bg-primary/5 py-2 pr-4 pl-4 text-sm text-foreground/80 italic">
       {props.children}
     </blockquote>
   ),
@@ -107,10 +107,15 @@ const markdownComponents: Partial<Components> = {
   ),
   hr: (props) => <hr className="my-6 border-border/30" {...props} />,
   strong: (props) => (
-    <strong className="font-semibold text-foreground">{props.children}</strong>
+    <strong
+      className="font-bold text-foreground"
+      style={{ fontWeight: 700 }}
+    >
+      {props.children}
+    </strong>
   ),
   em: (props) => (
-    <em className="text-foreground/70 italic">{props.children}</em>
+    <em className="text-foreground/80 italic">{props.children}</em>
   ),
 }
 
@@ -184,7 +189,7 @@ function WritingBlockCard({ block }: { block: WritingBlock }) {
       </div>
 
       <div className="px-4 py-4">
-        <div className="rounded-md border border-border/50 bg-background/70 px-4 py-3 font-sans text-sm leading-relaxed whitespace-pre-wrap text-foreground/85">
+        <div className="rounded-md border border-border/50 bg-background/70 px-4 py-3 font-sans text-sm leading-relaxed whitespace-pre-wrap text-foreground">
           {block.content}
         </div>
       </div>
@@ -196,7 +201,7 @@ export function ChatMarkdown({ content }: { content: string }) {
   const blocks = parseChatContent(content)
 
   return (
-    <div className="prose prose-sm dark:prose-invert max-w-none">
+    <div className="prose prose-sm dark:prose-invert max-w-none text-foreground">
       {blocks.map((block, index) =>
         block.type === "writing" ? (
           <WritingBlockCard

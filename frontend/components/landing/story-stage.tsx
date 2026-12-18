@@ -11,6 +11,8 @@ import {
 import { getExperienceCopy, SAMPLE_PASSAGE } from "./experience-copy"
 import { cn } from "@/lib/utils"
 
+const DOCUMENT_LABEL = "MyKad FAQ"
+
 export function StoryStage({ language }: { language: "en" | "ms" | "zh" }) {
   const copy = getExperienceCopy(language)
   const [active, setActive] = useState(0)
@@ -41,7 +43,7 @@ export function StoryStage({ language }: { language: "en" | "ms" | "zh" }) {
             <div className="mb-5 flex items-center justify-between border-b border-border pb-4 font-mono text-xs">
               <span className="inline-flex items-center gap-2 font-semibold text-primary">
                 <FileText className="h-4 w-4" strokeWidth={1.75} />
-                MyKad FAQ
+                {DOCUMENT_LABEL}
               </span>
               <span className="tabular-nums text-muted-foreground">
                 0{active + 1} / 0{copy.stages.length}

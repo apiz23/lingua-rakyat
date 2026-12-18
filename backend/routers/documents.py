@@ -172,8 +172,43 @@ def to_public_document(row: dict[str, Any]) -> dict[str, Any]:
     return document
 
 
-def _query_catalogue(client: Any, document_id: Optional[str] = None):
-    query = client.table(get_documents_table()).select("*")
+# Columns the public (anon) PostgREST role is granted in
+# supabase/migrations/2026-12-18-harden-documents-rls.sql. Keep this list in
+# sync with the migration: storage_path, public_url and error_message are
+# intentionally omitted because the public catalogue never exposes them.
+PUBLIC_CATALOGUE_COLUMNS = (
+    "id",
+    "name",
+    "size_bytes",
+    "chunk_count",
+    "status",
+    "uploaded_at",
+    "is_featured",
+    "agency",
+    "visibility_scope",
+    "publication_status",
+    "source_id",
+    "source_type",
+    "owner_type",
+    "owner_id",
+    "approved_by",
+    "approved_at",
+    "published_at",
+    "expires_at",
+    "last_verified_at",
+    "document_version",
+    "current_revision",
+)
+
+
+def _query_catalogue(
+    client: Any,
+    document_id: Optional[str] = None,
+    *,
+    admin: bool = False,
+):
+    columns = "*" if admin else ",".join(PUBLIC_CATALOGUE_COLUMNS)
+    query = client.table(get_documents_table()).select(columns)
     if document_id is None:
         query = query.order("uploaded_at", desc=True)
     else:
@@ -197,14 +232,23 @@ def load_documents(*, strict: bool = False) -> list[dict[str, Any]]:
 
     for admin in (False, True):
         try:
-            response = _query_catalogue(get_supabase(admin=admin))
+            response = _query_catalogue(get_supabase(admin=admin), admin=admin)
             rows = [row for row in (response.data or []) if isinstance(row, dict)]
+            if not admin and not rows:
+                # RLS, a bad anon key or a projection mistake can make the
+                # restricted client return an empty page. Do not treat that as
+                # "no public documents" until the service-role eligibility
+                # path has confirmed it.
+                logger.warning(
+                    "[Documents] Anon catalogue returned no rows; retrying with service role."
+                )
+                continue
             snapshot = _snapshot_for_rows(rows)
             visible = eligibility.filter_public_rows(rows, snapshot)
-            if admin:
+            if admin and rows:
                 logger.warning(
                     "[Documents] Public catalogue served via service-role fallback; "
-                    "set a valid SUPABASE_ANON_KEY to restore least-privilege reads."
+                    "set a valid SUPABASE_ANON_KEY and RLS/public grants to restore least-privilege reads."
                 )
             logger.info(
                 "[Documents] Loaded %d eligible rows from %s",
@@ -554,7 +598,9 @@ def _read_catalogue_row(
     last_error: Optional[Exception] = None
     for admin in (False, True):
         try:
-            rows = _query_catalogue(get_supabase(admin=admin), document_id)
+            rows = _query_catalogue(
+                get_supabase(admin=admin), document_id, admin=admin
+            )
         except Exception as exc:
             last_error = exc
             logger.error(
@@ -565,21 +611,49 @@ def _read_catalogue_row(
             )
             continue
 
-        if not rows.data:
-
-
+        data = rows.data or []
+        if not data:
+            if not admin:
+                logger.warning(
+                    "[Documents] Anon catalogue row read returned no row for %s; "
+                    "retrying with service role.",
+                    document_id,
+                )
+                continue
             raise HTTPException(status_code=404, detail="Document not found")
-        row = rows.data[0]
+        row = data[0]
         if not isinstance(row, dict):
             raise HTTPException(status_code=404, detail="Document not found")
-        snapshot = _snapshot_for_rows([row])
+        try:
+            snapshot = _snapshot_for_rows([row])
+        except DocumentCatalogueUnavailable as exc:
+            last_error = exc
+            logger.error(
+                "[Documents] Eligibility registry read failed for %s: %s",
+                document_id,
+                exc,
+            )
+            continue
         if not eligibility.is_document_public(row, snapshot):
-
             raise HTTPException(status_code=404, detail="Document not found")
+        if (
+            not admin
+            and eligibility.is_legacy_public_document(row)
+            and not row.get("storage_path")
+        ):
+            # The restricted projection omits storage_path; legacy public
+            # documents still need it for the PDF proxy, so resolve the full
+            # row through the service-role path and re-check eligibility.
+            logger.warning(
+                "[Documents] Legacy catalogue row %s requires service-role metadata; "
+                "retrying with service role.",
+                document_id,
+            )
+            continue
         if admin:
             logger.warning(
                 "[Documents] Catalogue row %s served via service-role fallback; "
-                "set a valid SUPABASE_ANON_KEY to restore least-privilege reads.",
+                "set a valid SUPABASE_ANON_KEY and RLS/public grants to restore least-privilege reads.",
                 document_id,
             )
         return row, snapshot

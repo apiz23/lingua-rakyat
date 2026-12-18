@@ -34,6 +34,36 @@ export function NodusHero({
   const reduced = useReducedMotion()
   const ms = language === "ms"
 
+  const copy = ms
+    ? {
+        documentTitle: "FAQ MyKad",
+        documentMeta: "JPN · PDF",
+        searchResults: [
+          { label: "Penggantian MyKad", agency: "JPN" },
+          { label: "Akaun 3 KWSP", agency: "KWSP" },
+          { label: "e-Filing LHDN", agency: "CUKAI" },
+        ],
+        workspaceTitle: "Lingua Rakyat — Ruang Kerja",
+        citedBadge: "● DIRUJUK",
+        passportSource: "FAQ Imigresen · hlm. 4",
+        graphTitle: "GRAF SUMBER",
+        graphCount: "3 DIRUJUK",
+      }
+    : {
+        documentTitle: "MyKad FAQ",
+        documentMeta: "JPN · PDF",
+        searchResults: [
+          { label: "MyKad Replacement", agency: "JPN" },
+          { label: "KWSP Account 3", agency: "EPF" },
+          { label: "LHDN e-Filing", agency: "TAX" },
+        ],
+        workspaceTitle: "Lingua Rakyat — Workspace",
+        citedBadge: "● CITED",
+        passportSource: "Imigresen FAQ · p. 4",
+        graphTitle: "SOURCE GRAPH",
+        graphCount: "3 CITED",
+      }
+
   const words1 = headline1.trim().split(" ")
   const leadWords = words1.slice(0, -1).join(" ")
   const boxedWord = words1.at(-1) ?? headline1
@@ -88,10 +118,10 @@ export function NodusHero({
           <div className="mb-2.5 flex items-center justify-between border-b border-border/70 pb-2">
             <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-foreground">
               <FileText className="size-3.5 text-primary" />
-              MyKad FAQ
+              {copy.documentTitle}
             </span>
             <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[9px] font-semibold text-muted-foreground uppercase">
-              JPN · PDF
+              {copy.documentMeta}
             </span>
           </div>
           <div className="mb-2.5 overflow-hidden rounded-lg border border-border/70 bg-muted/40">
@@ -132,18 +162,25 @@ export function NodusHero({
             </kbd>
           </div>
           <div className="space-y-1.5 text-[11px]">
-            <div className="flex items-center justify-between rounded-md bg-accent/60 px-2 py-1 font-medium text-foreground">
-              <span>MyKad Replacement</span>
-              <span className="font-mono text-[9px] text-primary">JPN</span>
-            </div>
-            <div className="flex items-center justify-between px-2 py-1 text-muted-foreground">
-              <span>KWSP Account 3</span>
-              <span className="font-mono text-[9px]">EPF</span>
-            </div>
-            <div className="flex items-center justify-between px-2 py-1 text-muted-foreground">
-              <span>LHDN e-Filing</span>
-              <span className="font-mono text-[9px]">TAX</span>
-            </div>
+            {copy.searchResults.map((item, index) => (
+              <div
+                key={item.label}
+                className={
+                  index === 0
+                    ? "flex items-center justify-between rounded-md bg-accent/60 px-2 py-1 font-medium text-foreground"
+                    : "flex items-center justify-between px-2 py-1 text-muted-foreground"
+                }
+              >
+                <span>{item.label}</span>
+                <span
+                  className={`font-mono text-[9px] ${
+                    index === 0 ? "text-primary" : ""
+                  }`}
+                >
+                  {item.agency}
+                </span>
+              </div>
+            ))}
           </div>
         </motion.div>
 
@@ -161,11 +198,11 @@ export function NodusHero({
               <span className="size-2 rounded-full bg-border" />
               <span className="size-2 rounded-full bg-border" />
               <span className="ml-1.5 font-mono text-[10px] text-muted-foreground">
-                Lingua Rakyat — Workspace
+                {copy.workspaceTitle}
               </span>
             </div>
             <span className="font-mono text-[9px] font-bold text-primary">
-              ● CITED
+              {copy.citedBadge}
             </span>
           </div>
           <div className="space-y-2.5 p-3.5">
@@ -189,7 +226,7 @@ export function NodusHero({
             </p>
             <div className="flex items-center gap-2 pt-0.5 font-mono text-[10px] text-primary">
               <ShieldCheck className="size-3.5" />
-              <span>Imigresen FAQ · p. 4</span>
+              <span>{copy.passportSource}</span>
             </div>
           </div>
         </motion.div>
@@ -205,9 +242,9 @@ export function NodusHero({
           <div className="mb-3 flex items-center justify-between font-mono text-[10px] text-muted-foreground">
             <span className="inline-flex items-center gap-1.5 font-semibold text-foreground">
               <Share2 className="size-3 text-primary" />
-              SOURCE GRAPH
+              {copy.graphTitle}
             </span>
-            <span className="text-primary">3 CITED</span>
+            <span className="text-primary">{copy.graphCount}</span>
           </div>
           <svg viewBox="0 0 200 72" className="w-full" fill="none">
             <line x1="28" y1="18" x2="100" y2="38" stroke="currentColor" className="text-border" strokeWidth="1.5" />

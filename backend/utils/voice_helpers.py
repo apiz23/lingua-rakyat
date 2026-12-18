@@ -20,8 +20,11 @@ load_dotenv()
 logger = logging.getLogger("voice_helpers")
 
 
-_groq_client = Groq(api_key=os.getenv("GROQ_API_KEY"))
-_elevenlabs_client = ElevenLabs(api_key=os.getenv("ELEVENLABS_API_KEY")) if ElevenLabs is not None else None
+# Provider clients are created lazily on first use so importing the app (or
+# running tests) never fails when a provider key is absent. Tests patch these
+# module attributes, so a non-None value is always used as-is.
+_groq_client = None
+_elevenlabs_client = None
 
 
 VOICE_ID_EN = os.getenv("ELEVENLABS_VOICE_ID_EN", os.getenv("ELEVENLABS_VOICE_ID", "pNInz6obpgDQGcFmaJgB"))
@@ -36,6 +39,28 @@ class TranscriptionError(Exception):
     """Raised when Groq Whisper transcription fails."""
 
 
+def _get_groq_client():
+    global _groq_client
+    if _groq_client is not None:
+        return _groq_client
+    api_key = (os.getenv("GROQ_API_KEY") or "").strip()
+    if not api_key:
+        raise TranscriptionError("GROQ_API_KEY is not configured")
+    _groq_client = Groq(api_key=api_key)
+    return _groq_client
+
+
+def _get_elevenlabs_client():
+    global _elevenlabs_client
+    if _elevenlabs_client is not None:
+        return _elevenlabs_client
+    if ElevenLabs is None:
+        raise RuntimeError("ElevenLabs client library is not installed")
+    api_key = (os.getenv("ELEVENLABS_API_KEY") or "").strip()
+    if not api_key:
+        raise RuntimeError("ELEVENLABS_API_KEY is not configured")
+    _elevenlabs_client = ElevenLabs(api_key=api_key)
+    return _elevenlabs_client
 
 
 def transcribe_audio(audio_bytes: bytes, filename: str) -> dict:
@@ -50,18 +75,18 @@ def transcribe_audio(audio_bytes: bytes, filename: str) -> dict:
         { "transcript": str, "language": str, "duration_s": float }
 
     Raises:
-        TranscriptionError: On empty input or Groq API failure.
+        TranscriptionError: On empty input, missing key or Groq API failure.
     """
-
 
     if not audio_bytes:
         raise TranscriptionError("empty audio: no bytes received")
 
     try:
+        client = _get_groq_client()
         audio_file = io.BytesIO(audio_bytes)
         audio_file.name = filename  # Groq uses filename to detect MIME type
 
-        response = _groq_client.audio.transcriptions.create(
+        response = client.audio.transcriptions.create(
             model=WHISPER_MODEL,
             file=audio_file,
             response_format="verbose_json",
@@ -76,8 +101,6 @@ def transcribe_audio(audio_bytes: bytes, filename: str) -> dict:
     except Exception as exc:
         logger.error("Groq Whisper error: %s", exc)
         raise TranscriptionError(f"transcription failed: {exc}") from exc
-
-
 
 
 _MALAY_LANGS = {"ms", "id"}
@@ -100,7 +123,8 @@ def text_to_speech(text: str, language: str = "en") -> bytes | None:
         None if ElevenLabs quota is exceeded (HTTP 429).
 
     Raises:
-        Exception: On unexpected ElevenLabs errors (not 429).
+        Exception: On missing provider configuration or unexpected ElevenLabs
+            errors (not 429).
     """
     if len(text) > MAX_TTS_CHARS:
         logger.warning(
@@ -108,15 +132,16 @@ def text_to_speech(text: str, language: str = "en") -> bytes | None:
         )
     text = text[:MAX_TTS_CHARS]
 
+    client = _get_elevenlabs_client()
     try:
-        audio_generator = _elevenlabs_client.text_to_speech.convert(
+        audio_generator = client.text_to_speech.convert(
             voice_id=_pick_voice(language),
             text=text,
             model_id=TTS_MODEL,
         )
         return b"".join(audio_generator)
     except ApiError as exc:
-        if exc.status_code == 429:
+        if getattr(exc, "status_code", None) == 429:
             logger.warning("ElevenLabs quota exceeded — falling back to browser TTS")
             return None
         raise

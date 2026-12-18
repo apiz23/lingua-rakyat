@@ -44,13 +44,16 @@ function installGlobals({ serviceWorker, storageOk = true, cacheKeys = [] } = {}
     removeEventListener: (type) => events.delete(type),
   }
   if (cacheKeys.length) {
-    globalThis.caches = {
-      keys: async () => cacheKeys,
-      delete: async (key) => {
-        deleted.push(key)
-        return true
+    Object.defineProperty(globalThis, "caches", {
+      configurable: true,
+      value: {
+        keys: async () => cacheKeys,
+        delete: async (key) => {
+          deleted.push(key)
+          return true
+        },
       },
-    }
+    })
   } else {
     Object.defineProperty(globalThis, "caches", { configurable: true, value: undefined })
   }
@@ -63,7 +66,7 @@ function installGlobals({ serviceWorker, storageOk = true, cacheKeys = [] } = {}
       if (oldNavigator) Object.defineProperty(globalThis, "navigator", oldNavigator)
       else delete globalThis.navigator
       if (oldCaches) Object.defineProperty(globalThis, "caches", oldCaches)
-      else delete globalThis.caches
+      else Object.defineProperty(globalThis, "caches", { configurable: true, value: undefined })
     },
     purgeResult: () => ({ ok: storageOk, failed: storageOk ? [] : ["history"] }),
   }
@@ -81,6 +84,7 @@ test("public content renders when the service worker and storage are unavailable
   const OfflineProvider = load({
     "@clerk/nextjs": { useAuth: () => ({ isLoaded: true, isSignedIn: false, userId: null }) },
     "@/lib/offline-cache": { purgeLegacyOfflineData: globals.purgeResult },
+    "@/components/i18n": { useTranslations: () => (message) => message },
     "@/components/language-provider": { useLanguage: () => ({ language: "en" }) },
     "@/lib/offline-protocol": {
       OFFLINE_PROTOCOL_VERSION: "phase0b-2",
@@ -118,6 +122,7 @@ test("legacy worker caches are purged without waiting for a worker handshake", a
   const OfflineProvider = load({
     "@clerk/nextjs": { useAuth: () => ({ isLoaded: true, isSignedIn: false, userId: null }) },
     "@/lib/offline-cache": { purgeLegacyOfflineData: globals.purgeResult },
+    "@/components/i18n": { useTranslations: () => (message) => message },
     "@/components/language-provider": { useLanguage: () => ({ language: "en" }) },
     "@/lib/offline-protocol": {
       OFFLINE_PROTOCOL_VERSION: "phase0b-2",
@@ -161,6 +166,7 @@ test("actor switches remount private children and broadcast invalidation", async
   const OfflineProvider = load({
     "@clerk/nextjs": { useAuth: () => actor },
     "@/lib/offline-cache": { purgeLegacyOfflineData: globals.purgeResult },
+    "@/components/i18n": { useTranslations: () => (message) => message },
     "@/components/language-provider": { useLanguage: () => ({ language: "en" }) },
     "@/lib/offline-protocol": {
       OFFLINE_PROTOCOL_VERSION: "phase0b-2",
@@ -206,6 +212,7 @@ test("controller change invalidates peers but never blanks the page", async () =
   const OfflineProvider = load({
     "@clerk/nextjs": { useAuth: () => ({ isLoaded: true, isSignedIn: false, userId: null }) },
     "@/lib/offline-cache": { purgeLegacyOfflineData: globals.purgeResult },
+    "@/components/i18n": { useTranslations: () => (message) => message },
     "@/components/language-provider": { useLanguage: () => ({ language: "en" }) },
     "@/lib/offline-protocol": {
       OFFLINE_PROTOCOL_VERSION: "phase0b-2",
