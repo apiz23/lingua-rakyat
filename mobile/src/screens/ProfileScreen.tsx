@@ -1,6 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react"
 import {
-  ActivityIndicator,
   Image,
   Platform,
   Pressable,
@@ -15,11 +14,7 @@ import * as AuthSession from "expo-auth-session"
 import { AppLanguage, Copy, LANGUAGE_LABEL } from "../i18n"
 import { Palette, fonts, radius, spacing, useTheme } from "../theme"
 import { GitHubLogo, GoogleLogo } from "../components/ProviderLogos"
-import {
-  AuthRequiredError,
-  ConversationSummary,
-  listConversations,
-} from "../api"
+import { ConversationSummary, listConversations } from "../api"
 
 const logo = require("../../assets/splash-icon.png")
 
@@ -55,8 +50,6 @@ export default function ProfileScreen({
   const styles = useMemo(() => createStyles(c), [c])
   const [authError, setAuthError] = useState(false)
   const [conversations, setConversations] = useState<ConversationSummary[]>([])
-  const [historyLoading, setHistoryLoading] = useState(false)
-  const [historyNeedsSignIn, setHistoryNeedsSignIn] = useState(false)
   const { user } = useUser()
   const { signOut, isSignedIn } = useAuth()
   const { startSSOFlow } = useSSO()
@@ -64,23 +57,15 @@ export default function ProfileScreen({
   useEffect(() => {
     if (!isSignedIn) {
       setConversations([])
-      setHistoryNeedsSignIn(false)
-      setHistoryLoading(false)
       return
     }
     let active = true
-    setHistoryLoading(true)
     listConversations(userId)
       .then((list) => {
         if (active) setConversations(list)
       })
-      .catch((error: unknown) => {
-        if (!active) return
-        setConversations([])
-        setHistoryNeedsSignIn(error instanceof AuthRequiredError)
-      })
-      .finally(() => {
-        if (active) setHistoryLoading(false)
+      .catch(() => {
+        if (active) setConversations([])
       })
     return () => {
       active = false
@@ -252,56 +237,44 @@ export default function ProfileScreen({
           })}
         </View>
 
-        <Text style={styles.sectionTitle}>{copy.chatHistory}</Text>
-        <View style={styles.card}>
-          {historyLoading ? (
-            <View style={styles.historyLoading}>
-              <ActivityIndicator size="small" color={c.primary} />
+        {conversations.length > 0 ? (
+          <>
+            <Text style={styles.sectionTitle}>{copy.chatHistory}</Text>
+            <View style={styles.card}>
+              {conversations.map((conv, i) => (
+                <React.Fragment key={conv.session_id}>
+                  {i > 0 ? <View style={styles.rowDivider} /> : null}
+                  <Pressable
+                    style={({ pressed }) => [
+                      styles.row,
+                      pressed && styles.rowPressed,
+                    ]}
+                    onPress={() => onSelectSession(conv.session_id)}
+                    accessibilityLabel={
+                      conv.custom_title || conv.title
+                    }
+                  >
+                    <View style={styles.historyIconBox}>
+                      <Text style={styles.historyIcon}>💬</Text>
+                    </View>
+                    <View style={styles.historyTextWrap}>
+                      <Text
+                        style={styles.rowLabel}
+                        numberOfLines={1}
+                      >
+                        {conv.custom_title || conv.title}
+                      </Text>
+                      <Text style={styles.historyMeta} numberOfLines={1}>
+                        {conv.count} {copy.chatHistoryMessages}
+                      </Text>
+                    </View>
+                    <Text style={styles.rowChevron}>›</Text>
+                  </Pressable>
+                </React.Fragment>
+              ))}
             </View>
-          ) : conversations.length === 0 ? (
-            <View style={styles.historyEmpty}>
-              <Text style={styles.historyEmptyText}>
-                {!isSignedIn || historyNeedsSignIn
-                  ? language === "ms"
-                    ? "Log masuk untuk melihat sejarah sembang tersimpan"
-                    : "Sign in to view saved chat history"
-                  : copy.chatHistoryEmpty}
-              </Text>
-            </View>
-          ) : (
-            conversations.map((conv, i) => (
-              <React.Fragment key={conv.session_id}>
-                {i > 0 ? <View style={styles.rowDivider} /> : null}
-                <Pressable
-                  style={({ pressed }) => [
-                    styles.row,
-                    pressed && styles.rowPressed,
-                  ]}
-                  onPress={() => onSelectSession(conv.session_id)}
-                  accessibilityLabel={
-                    conv.custom_title || conv.title
-                  }
-                >
-                  <View style={styles.historyIconBox}>
-                    <Text style={styles.historyIcon}>💬</Text>
-                  </View>
-                  <View style={styles.historyTextWrap}>
-                    <Text
-                      style={styles.rowLabel}
-                      numberOfLines={1}
-                    >
-                      {conv.custom_title || conv.title}
-                    </Text>
-                    <Text style={styles.historyMeta} numberOfLines={1}>
-                      {conv.count} {copy.chatHistoryMessages}
-                    </Text>
-                  </View>
-                  <Text style={styles.rowChevron}>›</Text>
-                </Pressable>
-              </React.Fragment>
-            ))
-          )}
-        </View>
+          </>
+        ) : null}
 
         <View style={styles.footer}>
           <Image source={logo} style={styles.footerLogo} resizeMode="contain" />

@@ -99,7 +99,6 @@ def test_signed_in_owner_can_read_own_private_document(monkeypatch):
     )
     monkeypatch.setattr(chat, "answer_question", lambda **_kwargs: _result())
     monkeypatch.setattr(chat, "insert_chat_message", lambda _payload: True)
-    monkeypatch.setattr(chat.evaluator, "record", lambda **_kwargs: None)
 
     with TestClient(_app(verified="user_owner")) as client:
         response = client.post("/api/chat/ask", json=_body())
@@ -202,7 +201,6 @@ def test_sse_commits_idempotency_before_complete(monkeypatch):
 
     monkeypatch.setattr(chat, "stream_answer_question", stream)
     monkeypatch.setattr(chat, "insert_chat_message", lambda _payload: True)
-    monkeypatch.setattr(chat.evaluator, "record", lambda **_kwargs: None)
     monkeypatch.setattr(chat, "_claim_idempotent_run", lambda verified, body: RunClaim("new"))
     monkeypatch.setattr(
         chat,

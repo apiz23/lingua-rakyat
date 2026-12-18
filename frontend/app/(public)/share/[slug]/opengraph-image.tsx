@@ -40,7 +40,12 @@ const latinOnly = (text: string | null | undefined) =>
 export default async function OpengraphImage({ params }: ShareImageProps) {
   const [fonts, logo] = await Promise.all([loadBrandFonts(), loadBrandLogo()])
   const { slug } = await params
-  const data = await getShare(slug)
+  let data: Awaited<ReturnType<typeof getShare>> = null
+  try {
+    data = await getShare(slug)
+  } catch {
+    data = null
+  }
 
   const copy = copyFor(data?.language)
   const rawQuestion = data?.question ?? ""

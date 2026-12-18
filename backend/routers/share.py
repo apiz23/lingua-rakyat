@@ -20,22 +20,29 @@ me_v1_router = APIRouter()
 
 
 def _eligible_share_sources(sources: list[dict]) -> Optional[list[dict]]:
-    """Return only citations whose current revisions are publicly eligible.
+    """Validate every citation and require the whole list to stay eligible.
 
-    Returns ``None`` when any cited document is missing or ineligible, so the
-    caller suppresses the whole share instead of exposing stale evidence.
-    Sources without a document id are dropped because they cannot be
-    revalidated.
+    Returns ``None`` when the source list is empty, any entry lacks a valid
+    document identifier, or any cited document is missing/ineligible, so the
+    caller suppresses the whole share instead of serving answer without
+    provenance.
     """
-    cited_ids = []
+    if not isinstance(sources, list) or not sources:
+        return None
+    cited_ids: list[str] = []
+    validated: list[dict] = []
     for source in sources:
-        document_id = source.get("document_id") if isinstance(source, dict) else None
-        if isinstance(document_id, str) and document_id.strip():
-            if document_id.strip() not in cited_ids:
-                cited_ids.append(document_id.strip())
+        if not isinstance(source, dict):
+            return None
+        document_id = source.get("document_id")
+        if not isinstance(document_id, str) or not document_id.strip():
+            return None
+        normalized_id = document_id.strip()
+        if normalized_id not in cited_ids:
+            cited_ids.append(normalized_id)
+        validated.append(source)
     if not cited_ids:
-
-        return []
+        return None
 
     try:
         rows, snapshot = eligibility.load_documents_for_authorization(
@@ -50,13 +57,19 @@ def _eligible_share_sources(sources: list[dict]) -> Optional[list[dict]]:
         if row is None or not eligibility.is_document_public(row, snapshot):
             return None
 
-    return [
-        source
-        for source in sources
-        if isinstance(source, dict)
-        and isinstance(source.get("document_id"), str)
-        and source.get("document_id", "").strip() in cited_ids
-    ]
+    return validated
+
+
+def _has_valid_share_sources(sources: object) -> bool:
+    if not isinstance(sources, list) or not sources:
+        return False
+    for source in sources:
+        if not isinstance(source, dict):
+            return False
+        document_id = source.get("document_id")
+        if not isinstance(document_id, str) or not document_id.strip():
+            return False
+    return True
 
 
 class ShareRequest(BaseModel):
@@ -110,7 +123,9 @@ def create_share(body: ShareRequest, verified: Optional[str] = Depends(get_verif
     if persisted is None:
         raise HTTPException(status_code=404, detail="Saved answer not found")
 
-    sources = persisted.get("sources") or []
+    sources = persisted.get("sources")
+    if not _has_valid_share_sources(sources):
+        raise HTTPException(status_code=400, detail="Saved answer has no verifiable sources")
     if not isinstance(sources, list):
         sources = []
     try:
@@ -161,26 +176,27 @@ def fetch_share(slug: str, response: Response):
     result = get_share(slug)
     if result is None:
         raise HTTPException(status_code=404, detail="Share link not found")
+    owner_id = result.get("user_id")
+    if not isinstance(owner_id, str) or not owner_id.strip():
+        raise HTTPException(status_code=404, detail="Share link not found")
     persisted = None
-    if result.get("user_id"):
-        try:
-            persisted = find_owned_chat_answer(
-                user_id=result["user_id"],
-                question=result.get("question", ""),
-                answer=result.get("answer", ""),
-            )
-        except ValueError:
-
-            persisted = None
-        except RuntimeError as exc:
-            raise HTTPException(status_code=503, detail="Share service unavailable") from exc
-    sources = persisted.get("sources") if persisted else []
+    try:
+        persisted = find_owned_chat_answer(
+            user_id=owner_id,
+            question=result.get("question", ""),
+            answer=result.get("answer", ""),
+        )
+    except ValueError:
+        persisted = None
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail="Share service unavailable") from exc
+    if persisted is None:
+        raise HTTPException(status_code=404, detail="Share link not found")
+    sources = persisted.get("sources")
     if not isinstance(sources, list):
         sources = []
     sources = _eligible_share_sources(sources)
-    if sources is None:
-
-
+    if not sources:
         raise HTTPException(status_code=404, detail="Share link not found")
     return SharedAnswerResponse(
         slug=result["slug"],

@@ -30,6 +30,8 @@ interface DemoVideoProps {
   src: string
 }
 
+const PREVIEW_HOST = "lingua-rakyat.my"
+
 type ViewportMode = "split" | "desktop" | "mobile"
 
 export function DemoVideo({ src }: DemoVideoProps) {
@@ -75,7 +77,7 @@ export function DemoVideo({ src }: DemoVideoProps) {
             <span className="size-2.5 rounded-full border border-border bg-muted" />
             <span className="size-2.5 rounded-full border border-border bg-muted" />
           </span>
-          <span className="ml-2 font-medium text-foreground">lingua-rakyat.my</span>
+          <span className="ml-2 font-medium text-foreground">{PREVIEW_HOST}</span>
           <span className="hidden text-muted-foreground/70 sm:inline">
             · {ms ? "Pratonton Antara Muka" : "Workspace Preview"}
           </span>

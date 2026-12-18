@@ -142,7 +142,7 @@ export default function Footer({ editorial = false }: { editorial?: boolean }) {
                     rel="noopener noreferrer"
                     className="inline-flex items-center gap-1.5 text-emerald-300/90 transition-colors hover:text-emerald-200 hover:underline hover:underline-offset-4"
                   >
-                    <span>GitHub</span>
+                    <UiText text="GitHub" />
                     <ArrowUpRight className="size-3.5" aria-hidden="true" />
                   </a>
                 </li>
@@ -154,7 +154,7 @@ export default function Footer({ editorial = false }: { editorial?: boolean }) {
                     className="inline-flex items-center gap-1.5 text-emerald-300/90 transition-colors hover:text-emerald-200 hover:underline hover:underline-offset-4"
                   >
                     <LinkedinIcon size={14} />
-                    <span>LinkedIn</span>
+                    <UiText text="LinkedIn" />
                     <ArrowUpRight className="size-3.5" aria-hidden="true" />
                   </a>
                 </li>

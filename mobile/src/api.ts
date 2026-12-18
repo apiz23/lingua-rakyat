@@ -102,6 +102,16 @@ function readDetail(payload: unknown): string | null {
   return typeof detail === "string" ? detail : null
 }
 
+function makeIdempotencyKey(): string {
+  const cryptoObj = globalThis.crypto as
+    | { randomUUID?: () => string }
+    | undefined
+  if (typeof cryptoObj?.randomUUID === "function") {
+    return cryptoObj.randomUUID()
+  }
+  return `lr-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`
+}
+
 async function errorDetail(res: Response, fallback: string): Promise<string> {
   const payload: unknown = await res.json().catch(() => null)
   return readDetail(payload) ?? fallback
@@ -305,6 +315,7 @@ export async function askQuestionStream(
     ...auth.headers,
   }
   if (params.requireAuth && !headers.Authorization) throw new AuthRequiredError()
+  const idempotencyKey = headers.Authorization ? makeIdempotencyKey() : undefined
   const res = await streamingFetch(`${API_URL}/api/chat/ask-stream`, {
     method: "POST",
     headers,
@@ -320,6 +331,7 @@ export async function askQuestionStream(
       bypass_cache: false,
       chat_history: params.chatHistory ?? [],
       document_ids: params.documentIds ?? [],
+      ...(idempotencyKey ? { idempotency_key: idempotencyKey } : {}),
     }),
   })
 

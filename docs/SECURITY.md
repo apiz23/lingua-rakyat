@@ -2,7 +2,7 @@
 
 ## Evidence limits and current status
 
-This document consolidates security requirements and unresolved findings from local audits. It does not claim that production was inspected. **Implemented in source** is not the same as deployed or independently verified. The previous security plan records document admin mutations and evaluation handlers as fail-closed with HTTP 503, anonymous account merge as disabled, and admin/research grants as not approved. Verify these gates in the current source and deployment before release.
+This document consolidates security requirements and unresolved findings from local audits. It does not claim that production was inspected. **Implemented in source** is not the same as deployed or independently verified. Current source mounts the versioned admin API behind server-side `lr_admin_roles` permission checks, enables researcher evaluation permissions, and fails closed when the role store is missing/unavailable; deployment, seed grants and revocation still require staging verification. Anonymous account merge remains disabled. The previous security plan's statements that admin/research grants were not approved and evaluation returned 503 are historical and no longer describe source.
 
 Status terms: **Implemented in source** = code path exists locally; **implemented, deployment unverified** = no live DB/storage/deployment evidence; **disabled** = deliberately unavailable/fails closed; **unresolved** = requires remediation or an explicit owner decision. An audit observation is not proof of exploitability.
 
@@ -10,7 +10,7 @@ Status terms: **Implemented in source** = code path exists locally; **implemente
 
 - Verify Clerk signature, issuer, token type and intended audience/authorized party; reject expired, malformed or wrong-context tokens. Define safe JWKS outage/rotation handling. A malformed Authorization header must not silently downgrade to anonymous.
 - Authentication establishes identity only. Use verified subject as immutable actor context and enforce ownership in every service and endpoint. Never trust client owner IDs, anonymous browser IDs, route visibility, hidden controls or client metadata as authorization.
-- Default deny on absent, stale, malformed or unavailable permission state. Login does not imply admin/researcher. Keep document administration and evaluation/internal operations disabled until trusted, revocable, distinct server-side grants, audited actions and denial tests are approved and deployed.
+- Default deny on absent, stale, malformed or unavailable permission state. Login does not imply admin/researcher. Document administration and evaluation require distinct server-side grants in `lr_admin_roles` (resolved via verified Clerk email) plus operation-specific permission checks; keep staging role/grant/revocation verification and denial tests as release gates.
 - Keep anonymous history merge disabled. Any future design requires a server-issued, random, expiring, single-use capability bound to the source session and verified destination, stored safely and consumed atomically; a client UUID is insufficient.
 - Machine/webhook credentials have a separate principal and fixed scope; they must never impersonate citizens or admins.
 
@@ -32,7 +32,7 @@ Status terms: **Implemented in source** = code path exists locally; **implemente
 
 - Inventory actual deployed grants, RLS policies, functions, sequences and storage bucket/object policies. Repository SQL does not prove live posture.
 - Use least-privilege DB roles, default-deny RLS, private buckets and explicit owner/public eligibility policies. Never expose service-role credentials to clients. Any server-side RLS bypass must repeat equivalent authorization and audit checks in trusted services.
-- `2026-11-23-harden-citizen-data-rls.sql` enables RLS and revokes `anon`/`authenticated` access on chat history, shared answers, feedback, evaluation records and chat-bot session tables. The backend reaches those tables with the service role only after identity and ownership checks. Confirm the migration is applied before relying on this posture.
+- `2026-11-23-harden-citizen-data-rls.sql` enables RLS and revokes `anon`/`authenticated` access on chat history, shared answers, feedback, evaluation records and chat-bot session tables. `2026-12-18-harden-documents-rls.sql` enables RLS on `lr_documents`, revokes table access, grants only public catalogue columns to browser roles and adds a public-document SELECT policy; the backend applies authoritative source/revision eligibility on top. The backend reaches these tables with the service role only after identity/ownership checks. Confirm both migrations are applied and verify effective column grants/policies live before relying on this posture.
 - Test direct SQL and object access as anon, authenticated users with distinct subjects, least-privilege service roles and service-role paths. Verify cross-owner isolation, no public private-object access and safe migration rollback.
 - Do not backfill publication status by inferring from readiness or existing presence. Require reviewed source/owner/approval inventory; unclassified rows remain private/draft.
 
@@ -56,7 +56,7 @@ Status terms: **Implemented in source** = code path exists locally; **implemente
 | Documents | 10/minute | 120/minute |
 | PDF URL | 20/minute | 240/minute |
 
-Overrides take precedence over either mode: `GLOBAL_RATE_LIMIT`, `CHAT_RATE_LIMIT`, `VOICE_RATE_LIMIT`, `DOC_RATE_LIMIT`, and `PDF_URL_RATE_LIMIT`, using SlowAPI limit syntax. These are current source values, not a statement of deployed settings. The source ignores `X-Forwarded-For`/`X-Real-IP` unless the direct peer matches `TRUSTED_PROXY_IPS` or `TRUST_PROXY_HEADERS=true`; when trusted, it uses the rightmost forwarded hop. Deployment must still configure the actual ingress CIDRs and verify the chain.
+Overrides take precedence over either mode: `GLOBAL_RATE_LIMIT`, `CHAT_RATE_LIMIT`, `VOICE_RATE_LIMIT`, `DOC_RATE_LIMIT`, and `PDF_URL_RATE_LIMIT`, using SlowAPI limit syntax. These are current source values, not a statement of deployed settings. The source ignores `X-Forwarded-For`/`X-Real-IP` unless the direct peer matches `TRUSTED_PROXY_IPS` or `TRUST_PROXY_HEADERS=true`; when trusted, it walks `X-Forwarded-For` right-to-left skipping configured trusted proxy hops and fails closed to the direct peer on malformed/all-trusted chains. Configure the actual ingress CIDRs (`TRUSTED_PROXY_IPS`), set `CLERK_AUTHORIZED_PARTIES` for browser origins, and disable API docs via `ENABLE_API_DOCS=false` in production as listed in `backend/render.yaml`. Deployment must still verify the live chain, secrets and policy posture.
 
 ## Unresolved findings and decisions
 
@@ -64,9 +64,9 @@ The prior security/architecture audits identified the following; the items are *
 
 1. **Publication policy integration:** catalogue and PDF routes and chat document authorization use `utils.eligibility`. Verify their behavior with current, superseded, private, expired and withdrawn revisions in staging.
 2. **Database and storage posture:** deployed Supabase grants, RLS and bucket access were not inspected. Complete live inventory and role-based negative tests before public rollout.
-3. **Admin/research authority:** the versioned admin API resolves operation-specific grants from the service-role-backed admin role table using a verified Clerk account email. Verify the role table, grants and revocation in staging. Evaluation stays disabled pending a decision on access, retention and public results.
-4. **Proxy trust and rate limits:** forwarded headers are now gated on configured trusted proxies; voice request size is enforced from `Content-Length` and a capped read; feedback has a dedicated limiter. Ingress CIDRs and deployed proxy behavior still require verification.
-5. **Identity token context:** prior review noted disabled audience verification and the need to define token context and malformed-header behavior. Verify and resolve explicitly.
+3. **Admin/research authority:** the versioned admin API resolves operation-specific grants from the service-role-backed `lr_admin_roles` table using a verified Clerk account email (`CLERK_SECRET_KEY`); researcher role is allowed by migration `2026-12-05-add-researcher-role.sql`. Verify the role table, seed super-admin bootstrap, grants and revocation in staging. Evaluation routes now authorize the target document through the centralized eligibility service and stream verified/abstained answers; public results still expose no raw evaluation data.
+4. **Proxy trust and rate limits:** forwarded headers are gated on configured trusted proxies and parsed right-to-left across trusted hops; voice request size is enforced from `Content-Length` and a capped read; feedback has a dedicated limiter. Ingress CIDRs and deployed proxy behavior still require verification (`TRUSTED_PROXY_IPS` is deployment-specific).
+5. **Identity token context:** current source requires `exp`, `iss`, `sub`; checks `azp` against configured `CLERK_AUTHORIZED_PARTIES` (safe documented-origin default when unset); and keeps malformed Authorization headers as 401. Verify production allowed origins/audience policy explicitly in staging.
 6. **Offline cache isolation:** prior review found global browser cache keys. Verify identity partitioning and purge behavior across sign-out/account switch.
 7. **PDF/share revocation:** one-hour signed URL behavior was reported; determine whether any path remains and document accepted revocation lag. Share and OG caches must not outlive eligibility.
 8. **Anonymous merge:** deliberately disabled; do not re-enable without capability-based transfer and replay/race tests.

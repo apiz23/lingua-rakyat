@@ -34,6 +34,8 @@ def _run(fn, *args, **kwargs):
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except admin_service.AdminConflict as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except admin_service.AdminPermissionDenied as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
     except admin_service.AdminUnavailable as exc:
         logger.error("[Admin] Unavailable: %s", exc)
         raise HTTPException(

@@ -94,11 +94,16 @@ class RoleProviderUnavailable(RuntimeError):
     """Trusted role storage cannot be read."""
 
 
-def _rows(client: Any) -> list[dict[str, Any]]:
+def _rows(
+    client: Any, *, email: Optional[str] = None
+) -> list[dict[str, Any]]:
     last_error: Optional[Exception] = None
     for attempt in range(2):
         try:
-            result = client.table(ROLES_TABLE).select("*").execute()
+            query = client.table(ROLES_TABLE).select("*")
+            if email is not None:
+                query = query.eq("email", email)
+            result = query.execute()
             return [
                 row for row in (getattr(result, "data", None) or []) if isinstance(row, dict)
             ]
@@ -120,11 +125,12 @@ def _rows(client: Any) -> list[dict[str, Any]]:
 
 
 def active_roles(actor_id: str, client: Any) -> set[str]:
-    if not actor_id:
+    normalized = (actor_id or "").strip().lower()
+    if not normalized:
         return set()
     roles: set[str] = set()
-    for row in _rows(client):
-        if str(row.get("email") or "").strip().lower() != actor_id.strip().lower():
+    for row in _rows(client, email=normalized):
+        if str(row.get("email") or "").strip().lower() != normalized:
             continue
         if row.get("revoked_at"):
             continue

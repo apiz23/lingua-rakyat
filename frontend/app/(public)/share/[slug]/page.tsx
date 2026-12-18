@@ -19,7 +19,12 @@ export async function generateMetadata({
   params,
 }: SharePageProps): Promise<Metadata> {
   const { slug } = await params
-  const data = await getShare(slug)
+  let data: Awaited<ReturnType<typeof getShare>>
+  try {
+    data = await getShare(slug)
+  } catch {
+    return { title: (await getTranslations())("Shared answer") }
+  }
   if (!data) return { title: (await getTranslations())("Shared answer") }
 
   const title = plainExcerpt(data.question, 70)

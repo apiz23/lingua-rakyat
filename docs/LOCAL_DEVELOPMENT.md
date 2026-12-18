@@ -5,7 +5,7 @@
 - Node.js 20 or newer and pnpm 11.
 - Python 3.11 or newer and pip.
 - A Clerk **development** instance for rendering the frontend and testing sign-in.
-- Optional: Supabase, Cohere, Pinecone, and Groq credentials for document data and AI journeys. Ollama can replace Groq for local generation when installed and configured.
+- Optional: Supabase, Cohere, Pinecone, and Groq credentials for document data and AI journeys. Current generation is hosted-Groq only; `LLM_PROVIDER`/Ollama variables in older templates are not wired into the runtime.
 
 ## Clerk development keys
 
@@ -35,7 +35,7 @@ Set the Clerk issuer and the provider variables needed by the features you inten
 uvicorn main:app --reload --port 8000
 ```
 
-The backend can start without all external providers, but document catalogue/PDF operations need Supabase. Chat and ingestion need the configured embedding, vector, and generation providers. Voice may use Groq and ElevenLabs. Telegram and self-callback operations need their corresponding optional settings. The health liveness route does not require provider calls; readiness checks Supabase catalogue access.
+The backend can start without provider keys for local health/tests; voice clients initialize lazily. Document catalogue/PDF operations need Supabase. Chat and ingestion need the configured embedding, vector, and generation providers. Voice needs Groq and ElevenLabs when those endpoints are used. Telegram needs `BOT_TOKEN` plus its corresponding optional settings. The health liveness route does not require provider calls; readiness checks Supabase catalogue access.
 
 ## Frontend
 
@@ -68,7 +68,7 @@ The suite starts its own frontend server on port 3011. Set `PLAYWRIGHT_PORT` to 
 
 ## Environment variables
 
-`backend/.env.example` is the source of truth for backend variables. Core provider settings are `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_KEY`, `COHERE_API_KEY`, `PINECONE_API_KEY`, `PINECONE_INDEX`, and either Groq settings (`GROQ_API_KEY`, `GROQ_MODEL`, `GROQ_MODEL_FAST`) or local Ollama settings (`LLM_PROVIDER`, `OLLAMA_MODEL`, `OLLAMA_BASE_URL`). Optional services and rate controls are listed in that file. Never put a service-role key in frontend variables.
+`backend/.env.example` is the source of truth for backend variables. Core provider settings are `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_KEY`, `COHERE_API_KEY`, `PINECONE_API_KEY`, `PINECONE_INDEX`, and Groq settings (`GROQ_API_KEY`, `GROQ_MODEL`, `GROQ_MODEL_FAST`). Roles require `CLERK_SECRET_KEY`; restrict browser token origins with `CLERK_AUTHORIZED_PARTIES`. API docs default on locally and are disabled via `ENABLE_API_DOCS=false`. Optional services and rate controls are listed in that file. Never put a service-role key in frontend variables.
 
 ## Common errors
 

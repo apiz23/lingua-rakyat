@@ -1,12 +1,11 @@
 "use client"
 
 import { UiText, useTranslations } from "@/components/i18n"
-import { useState, useCallback } from "react"
+import { useState, useCallback, useEffect, useRef } from "react"
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet"
 import { X, Loader2 } from "lucide-react"
 import type { SourceChunk } from "@/lib/api"
-
-const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000"
+import { publicFetch } from "@/lib/http"
 
 export function ShareSources({ sources }: { sources: SourceChunk[] }) {
   const t = useTranslations()
@@ -14,34 +13,69 @@ export function ShareSources({ sources }: { sources: SourceChunk[] }) {
   const [pdfUrl, setPdfUrl] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState(false)
+  const mountedRef = useRef(true)
+  const abortRef = useRef<AbortController | null>(null)
+  const pdfUrlRef = useRef<string | null>(null)
 
-  const openPdf = useCallback(async (documentId: string) => {
-    setLoading(true)
-    setError(false)
-    try {
-      const res = await fetch(`${API_URL}/api/documents/${documentId}/pdf`)
-      if (!res.ok) throw new Error("Failed to load")
-      const blob = await res.blob()
-      setPdfUrl(URL.createObjectURL(blob))
-    } catch {
-      setError(true)
-    } finally {
-      setLoading(false)
+  const revokePdfUrl = useCallback(() => {
+    if (pdfUrlRef.current) {
+      URL.revokeObjectURL(pdfUrlRef.current)
+      pdfUrlRef.current = null
     }
   }, [])
 
-  const closePdf = useCallback(() => {
-    if (pdfUrl) URL.revokeObjectURL(pdfUrl)
-    setPdfUrl(null)
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      abortRef.current?.abort()
+      abortRef.current = null
+      revokePdfUrl()
+    }
+  }, [revokePdfUrl])
+
+  const openPdf = useCallback(async (documentId: string) => {
+    abortRef.current?.abort()
+    const controller = new AbortController()
+    abortRef.current = controller
+    setLoading(true)
     setError(false)
-  }, [pdfUrl])
+    try {
+      const res = await publicFetch(
+        `/api/documents/${encodeURIComponent(documentId)}/pdf`,
+        { signal: controller.signal }
+      )
+      if (!res.ok) throw new Error("Failed to load")
+      const blob = await res.blob()
+      if (controller.signal.aborted || !mountedRef.current) return
+      const nextUrl = URL.createObjectURL(blob)
+      revokePdfUrl()
+      pdfUrlRef.current = nextUrl
+      setPdfUrl(nextUrl)
+    } catch {
+      if (controller.signal.aborted || !mountedRef.current) return
+      setError(true)
+    } finally {
+      if (abortRef.current === controller) abortRef.current = null
+      if (!controller.signal.aborted && mountedRef.current) setLoading(false)
+    }
+  }, [revokePdfUrl])
+
+  const closePdf = useCallback(() => {
+    abortRef.current?.abort()
+    abortRef.current = null
+    revokePdfUrl()
+    setPdfUrl(null)
+    setLoading(false)
+    setError(false)
+  }, [revokePdfUrl])
 
   return (
     <>
       <div className="flex flex-wrap gap-1.5">
-        {sources.map((s) => (
+        {sources.map((s, index) => (
           <button
-            key={s.document_id}
+            key={`${s.document_id}-${s.source_id ?? "source"}-${index}`}
             onClick={() => openPdf(s.document_id)}
             type="button"
             className="max-w-full cursor-pointer rounded-md border border-border bg-muted/50 px-3 py-1 text-left text-xs break-words text-muted-foreground transition-colors hover:border-primary/30 hover:bg-primary/5 hover:text-primary"

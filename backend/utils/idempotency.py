@@ -15,6 +15,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import math
 import os
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -31,6 +32,39 @@ class IdempotencyUnavailable(RuntimeError):
 
 def runs_table() -> str:
     return os.getenv("ANSWER_RUNS_TABLE", "answer_runs")
+
+
+def stale_timeout_seconds() -> float:
+    """Age after which an abandoned in-progress run may be reclaimed."""
+    raw = os.getenv("ANSWER_RUN_STALE_SECONDS", "300")
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return 300.0
+    if not math.isfinite(value) or value < 0:
+        return 300.0
+    return value
+
+
+def _run_is_stale(row: dict[str, Any], *, now: Optional[datetime] = None) -> bool:
+    raw = row.get("updated_at")
+    if isinstance(raw, datetime):
+        updated = raw
+    elif isinstance(raw, str) and raw.strip():
+        normalized = raw.strip()
+        if normalized.endswith("Z"):
+            normalized = f"{normalized[:-1]}+00:00"
+        try:
+            updated = datetime.fromisoformat(normalized)
+        except ValueError:
+            return False
+    else:
+        return False
+    if updated.tzinfo is None:
+        updated = updated.replace(tzinfo=timezone.utc)
+    current = now or datetime.now(timezone.utc)
+    age = (current - updated.astimezone(timezone.utc)).total_seconds()
+    return age >= stale_timeout_seconds()
 
 
 @dataclass(frozen=True)
@@ -85,7 +119,11 @@ def claim_run(
                 return RunClaim("replay", response)
             return RunClaim("conflict")
         if status == "in_progress":
-            return RunClaim("in_progress")
+            if not _run_is_stale(existing):
+                return RunClaim("in_progress")
+            if not _set_in_progress(client, actor_id, idempotency_key):
+                raise IdempotencyUnavailable("Could not reclaim stale answer run")
+            return RunClaim("new")
 
         if not _set_in_progress(client, actor_id, idempotency_key):
             raise IdempotencyUnavailable("Could not restart failed answer run")
@@ -159,7 +197,11 @@ def complete_run(
 
 
 def fail_run(client: Any, *, actor_id: str, idempotency_key: str) -> None:
-    """Mark a run failed so a same-key retry may start cleanly."""
+    """Mark an in-progress run failed so a same-key retry may start cleanly.
+
+    Conditional on ``status=in_progress`` so a late cancellation/disconnect
+    cleanup can never overwrite an already committed ``complete`` run.
+    """
     try:
         (
             client.table(runs_table())
@@ -171,6 +213,7 @@ def fail_run(client: Any, *, actor_id: str, idempotency_key: str) -> None:
             )
             .eq("actor_id", actor_id)
             .eq("idempotency_key", idempotency_key)
+            .eq("status", "in_progress")
             .execute()
         )
     except Exception as exc:

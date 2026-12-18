@@ -11,10 +11,13 @@ Commands:
   /clear  — reset session
 """
 
+import asyncio
 import hashlib
+import hmac
 import logging
 import os
 import uuid
+from collections import OrderedDict
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
@@ -28,6 +31,29 @@ router = APIRouter()
 machine_v1_router = APIRouter()
 
 BOT_TOKEN = os.getenv("BOT_TOKEN", "")
+
+try:
+    MAX_AUDIO_BYTES = max(1, int(os.getenv("TELEGRAM_MAX_AUDIO_BYTES", str(10 * 1024 * 1024))))
+except ValueError:
+    MAX_AUDIO_BYTES = 10 * 1024 * 1024
+
+try:
+    UPDATE_DEDUPE_LIMIT = max(1, int(os.getenv("TELEGRAM_UPDATE_DEDUPE_LIMIT", "1024")))
+except ValueError:
+    UPDATE_DEDUPE_LIMIT = 1024
+
+_seen_update_ids: "OrderedDict[tuple[object, str, int], None]" = OrderedDict()
+
+
+def _is_duplicate_update(path: str, update_id: int, scope: object = None) -> bool:
+    key = (scope, path, update_id)
+    if key in _seen_update_ids:
+        _seen_update_ids.move_to_end(key)
+        return True
+    _seen_update_ids[key] = None
+    while len(_seen_update_ids) > UPDATE_DEDUPE_LIMIT:
+        _seen_update_ids.popitem(last=False)
+    return False
 
 # Deterministic webhook secret derived from the bot token so Telegram can
 # authenticate that incoming updates came from Telegram, not an attacker.
@@ -141,7 +167,7 @@ async def _handle_message(bot, update) -> None:
         return
 
     chat_id = str(message.chat_id)
-    session = _get_session(chat_id)
+    session = await asyncio.to_thread(_get_session, chat_id)
     text = (message.text or "").strip()
 
 
@@ -163,20 +189,20 @@ async def _handle_message(bot, update) -> None:
         session["document_id"] = None
         session["doc_name"] = ""
         session["history"] = []
-        _save_session(chat_id, session)
+        await asyncio.to_thread(_save_session, chat_id, session)
         await bot.send_message(chat_id=chat_id, text="🗑️ Cleared. Send a PDF or /docs to select one.")
         return
 
 
     if text == "/docs":
-        docs = _get_docs()
+        docs = await asyncio.to_thread(_get_docs)
         if not docs:
             await bot.send_message(chat_id=chat_id, text="No documents uploaded yet.")
             return
 
         doc_map = {doc["id"]: doc["name"] for doc in docs[:10]}
         session["doc_map"] = doc_map
-        _save_session(chat_id, session)
+        await asyncio.to_thread(_save_session, chat_id, session)
 
         from telegram import InlineKeyboardButton, InlineKeyboardMarkup
         keyboard = [
@@ -208,16 +234,27 @@ async def _handle_message(bot, update) -> None:
     if message.voice:
         await bot.send_message(chat_id=chat_id, text="🎤 Transcribing...")
         try:
+            declared_size = getattr(message.voice, "file_size", None)
+            if (
+                isinstance(declared_size, int)
+                and not isinstance(declared_size, bool)
+                and declared_size > MAX_AUDIO_BYTES
+            ):
+                await bot.send_message(chat_id=chat_id, text="❌ Voice message is too large.")
+                return
             tg_file = await bot.get_file(message.voice.file_id)
             audio_bytes = bytes(await tg_file.download_as_bytearray())
-            result = transcribe_audio(audio_bytes, "voice.ogg")
+            if len(audio_bytes) > MAX_AUDIO_BYTES:
+                await bot.send_message(chat_id=chat_id, text="❌ Voice message is too large.")
+                return
+            result = await asyncio.to_thread(transcribe_audio, audio_bytes, "voice.ogg")
             text = result.get("transcript", "").strip()
             if not text:
                 await bot.send_message(chat_id=chat_id, text="Could not transcribe. Try again.")
                 return
             await bot.send_message(chat_id=chat_id, text=f"🎤 *Heard:* {text}", parse_mode="Markdown")
         except Exception as exc:
-            logger.error("Transcription failed: %s", exc)
+            logger.error("Transcription failed: %s", type(exc).__name__)
             await bot.send_message(chat_id=chat_id, text="❌ Transcription failed. Please try again.")
             return
 
@@ -242,8 +279,11 @@ async def _handle_message(bot, update) -> None:
             session_id=session["session_id"],
             question=text,
         )
-        namespaces, allowed_revisions = _authorize_ask_documents(None, request_body)
-        result = answer_question(
+        namespaces, allowed_revisions = await asyncio.to_thread(
+            _authorize_ask_documents, None, request_body
+        )
+        result = await asyncio.to_thread(
+            answer_question,
             question=text,
             document_id=document_id,
             chat_history=session["history"][-6:] or None,
@@ -254,19 +294,19 @@ async def _handle_message(bot, update) -> None:
         session["document_id"] = None
         session["doc_name"] = ""
         session["history"] = []
-        _save_session(chat_id, session)
+        await asyncio.to_thread(_save_session, chat_id, session)
         await bot.send_message(
             chat_id=chat_id,
             text="🔒 That document is no longer public. Use /docs to pick an available one.",
         )
         return
     except Exception as exc:
-        logger.error("Q&A failed: %s", exc)
+        logger.error("Q&A failed: %s", type(exc).__name__)
         await bot.send_message(chat_id=chat_id, text="❌ Error processing your question. Please try again.")
         return
 
     session["history"].append({"question": text, "answer": result.get("answer", "")})
-    _save_session(chat_id, session)
+    await asyncio.to_thread(_save_session, chat_id, session)
 
     await bot.send_message(chat_id=chat_id, text=_format_answer(result))
 
@@ -278,7 +318,7 @@ async def _handle_callback(bot, update) -> None:
 
     await bot.answer_callback_query(callback_query_id=query.id)
     chat_id = str(query.message.chat_id)
-    session = _get_session(chat_id)
+    session = await asyncio.to_thread(_get_session, chat_id)
 
     if query.data.startswith("sel:"):
         doc_id = query.data.split(":", 1)[1]
@@ -286,7 +326,7 @@ async def _handle_callback(bot, update) -> None:
         session["document_id"] = doc_id
         session["doc_name"] = doc_name
         session["history"] = []
-        _save_session(chat_id, session)
+        await asyncio.to_thread(_save_session, chat_id, session)
 
         await bot.edit_message_text(
             chat_id=chat_id,
@@ -306,13 +346,22 @@ async def telegram_webhook(request: Request):
     secret = _get_webhook_secret()
     if secret:
         header_secret = request.headers.get("X-Telegram-Bot-Api-Secret-Token", "")
-        if not header_secret or header_secret != secret:
+        try:
+            secret_ok = bool(header_secret) and hmac.compare_digest(header_secret, secret)
+        except TypeError:
+            secret_ok = False
+        if not secret_ok:
             logger.warning("[Telegram] Webhook called with invalid or missing secret token")
             raise HTTPException(status_code=401, detail="Invalid webhook secret token")
 
     try:
         from telegram import Update
         data = await request.json()
+        if isinstance(data, dict):
+            update_id = data.get("update_id")
+            if isinstance(update_id, int) and not isinstance(update_id, bool):
+                if _is_duplicate_update(request.url.path, update_id, request.app):
+                    return JSONResponse({"ok": True})
         bot = _bot()
         update = Update.de_json(data, bot)
 
@@ -322,7 +371,7 @@ async def telegram_webhook(request: Request):
             await _handle_callback(bot, update)
 
     except Exception as exc:
-        logger.error("Webhook error: %s", exc)
+        logger.error("Webhook error: %s", type(exc).__name__)
 
     return JSONResponse({"ok": True})
 

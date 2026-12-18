@@ -181,10 +181,17 @@ test("mounted chat drops delayed history and stream after direct actor and sessi
   const mocks = {
     "@/lib/api": api,
     "@/lib/identity-lifecycle": { createIdentityLifecycle, resolveIdentity },
+    "@/components/i18n": {
+      UiText: ({ text }) => text ?? null,
+      useTranslations: () => (message) => message,
+    },
     "@/lib/utils": { cn: () => "" },
     "@/components/language-provider": { useLanguage: () => ({ language: "en", toggleLanguage() {} }) },
     "@/lib/i18n/chat": { CHAT_COPY: { en: Copy } },
-    "@/hooks/useLocalStorageSetting": { useLocalStorageSetting: (_key, initial) => useState(initial) },
+    "@/hooks/useLocalStorageSetting": {
+      useLocalStorageBoolean: (_key, initial) => useState(initial),
+      useLocalStorageString: (_key, initial) => useState(initial),
+    },
     "sonner": { toast: { success() {}, error() {}, info() {} } },
     "framer-motion": stubs, "lucide-react": stubs,
     "next/dynamic": { __esModule: true, default: () => Wrapper },

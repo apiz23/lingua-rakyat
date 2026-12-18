@@ -2,10 +2,13 @@ import sys, os
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, os.path.dirname(__file__))
 
+import datetime
+
+import jwt
 import pytest
 from fastapi import HTTPException
 
-from auth_helpers import TEST_ISSUER, install_fake_jwks, make_keypair, mint_token
+from auth_helpers import TEST_ISSUER, TEST_KID, install_fake_jwks, make_keypair, mint_token
 
 PRIVATE_KEY, PUBLIC_KEY = make_keypair()
 
@@ -77,6 +80,39 @@ def test_jwks_unreachable_503(monkeypatch):
     with pytest.raises(HTTPException) as exc:
         auth.get_verified_user(FakeRequest(f"Bearer {token}"))
     assert exc.value.status_code == 503
+
+
+def test_token_without_exp_is_401(monkeypatch):
+    install_fake_jwks(monkeypatch, PUBLIC_KEY)
+    from utils.auth import get_verified_user
+
+    now = datetime.datetime.now(datetime.timezone.utc)
+    token = jwt.encode(
+        {"sub": "user_no_exp", "iss": TEST_ISSUER, "iat": now},
+        PRIVATE_KEY,
+        algorithm="RS256",
+        headers={"kid": TEST_KID},
+    )
+    with pytest.raises(HTTPException) as exc:
+        get_verified_user(FakeRequest(f"Bearer {token}"))
+    assert exc.value.status_code == 401
+
+
+def test_default_authorized_parties_reject_wrong_context(monkeypatch):
+    install_fake_jwks(monkeypatch, PUBLIC_KEY)
+    monkeypatch.delenv("CLERK_AUTHORIZED_PARTIES", raising=False)
+    from utils.auth import get_verified_user
+
+    wrong_context = mint_token(
+        PRIVATE_KEY, sub="user_abc", azp="https://evil.example.test"
+    )
+    with pytest.raises(HTTPException) as exc:
+        get_verified_user(FakeRequest(f"Bearer {wrong_context}"))
+    assert exc.value.status_code == 401
+
+    for origin in ("http://localhost:3000", "https://lingua-rakyat.my"):
+        accepted = mint_token(PRIVATE_KEY, sub="user_abc", azp=origin)
+        assert get_verified_user(FakeRequest(f"Bearer {accepted}")) == "user_abc"
 
 
 def test_authorized_party_is_required_when_configured(monkeypatch):

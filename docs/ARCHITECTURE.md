@@ -14,8 +14,8 @@ The repository contains a Next.js web client, an Expo mobile client, and a FastA
 
 - **Public:** unauthenticated citizen discovery and Q&A may access only documents that pass one server-side publication-eligibility policy. An ID, vector namespace, model choice or cache flag supplied by a caller is never authority.
 - **Citizen:** authenticated `/me` operations derive identity from a verified token subject and scope every read/write to that subject. Client-supplied owner IDs are not proof of ownership.
-- **Admin:** a signed-in user is not an administrator. A trusted, revocable server-side grant source and audited operation-specific permissions are a proposed design; no approved grant source was recorded. Privileged document mutations remain disabled/fail-closed in local source pending verification.
-- **Research/internal:** distinct researcher or internal permission is required; it must not be inferred from login or admin status. Evaluation handlers currently return 503 in local source; keep internal reads and mutations disabled until a decision and tested authorization exist.
+- **Admin:** a signed-in user is not an administrator. Admin authority is resolved from server-side `lr_admin_roles` rows keyed by verified Clerk email with operation-specific permission checks, audit logging and fail-closed role-store handling. This is **implemented in source, deployment unverified**; seed grants, revocation and staging tests are still required before relying on it.
+- **Research/internal:** distinct researcher or internal permission is required; it must not be inferred from login or admin status. Evaluation routes are **implemented in source, deployment unverified** behind `evaluation.read`/`evaluation.record`; they authorize the target document through central eligibility and stream verified/abstained answers. Public results do not expose raw evaluation records.
 - **Machine/Telegram:** machine credentials and fixed scope are separate from citizen identity. Anonymous history merge is disabled; do not treat browser IDs as credentials.
 - Route groups, hidden navigation, Clerk presence, service-role database access and a hard-to-guess URL are not authorization controls.
 
@@ -49,7 +49,7 @@ Buffer the answer, verify its sources, then atomically acquire a short lease fro
 
 ### C5 — SSE persistence, completion and recovery
 
-For the proposed answer-run SSE contract, emit progress only before verification/lease. Commit the authenticated final answer and its idempotency state atomically **before** emitting `complete`; anonymous answers are unsaved. If failure occurs after response headers, emit exactly one `error` event and never emit `complete`. Persistence returning `False` is failure. On disconnect after commit, recovery uses authorized status lookup and replay, rechecking current eligibility. Matching actor, idempotency key and request body must not repeat provider work; reuse of the key with a changed body returns HTTP 409. Suggestions are best effort and may follow `complete`. These semantics are proposed, not present-contract claims.
+For the SSE contract implemented in source, progress (`retrieval`, `verifying`) precedes answer text; the answer is verified/abstained before any answer tokens are exposed, and tokens are held until document recheck, history persistence and idempotency commit complete. The final `complete` event is sanitized (AskResponse fields plus public `cached` flag; no namespaces/internal IDs), emitted only after persistence succeeds, and best-effort `suggestions` follow `complete`. Failures after headers emit one `error` event and never `complete`. Anonymous answers are unsaved. Stale `in_progress` idempotency runs are reclaimable after timeout; failed commit/cancel paths mark the run failed conditionally so a committed run cannot be overwritten. Withdrawal leases and status/replay-after-disconnect remain proposed until staging proof exists.
 
 ### C6 — Mobile authentication and retry
 
@@ -63,9 +63,7 @@ Disable answer caching until authoritative eligibility enforcement is integrated
 
 The intended lifecycle in the working papers is `draft → review → approved → published → suspended/expired`, with controlled transitions and renewed approval for a new revision. Public eligibility should require a known approved source, explicit human approval, public visibility, published state, ready processing, current version and valid effective/expiry/revocation state. Unknown or unclassified records deny by default. `ready` alone, a successful upload, or Telegram ingestion must never auto-publish.
 
-These lifecycle rules are **proposed constraints, not verified runtime enforcement**. Earlier audits report that the publication helper was not called by catalogue, status, PDF or retrieval paths, and that a migration does not prove live database state. Confirm current callers and deployed policies before treating publication isolation as implemented.
-
-Supabase schema/migrations are the source of truth for checked-in database structure. Apply reviewed, additive migrations with backfill inventory, validation and rollback planning; do not infer deployed grants, RLS or storage policies from SQL files in this repository.
+These lifecycle rules are enforced at the application eligibility boundary in source (catalogue, PDF proxy, chat authorization, shares, retrieval revision checks) using the publication registry and approved-revision checks; they remain **implemented, deployment unverified** until live migrations, policies and staging flows are confirmed. Supabase schema/migrations are the source of truth for checked-in database structure. Apply reviewed, additive migrations with backfill inventory, validation and rollback planning; do not infer deployed grants, RLS or storage policies from SQL files in this repository.
 
 ### C4 — Permission and credential cutover
 
@@ -76,7 +74,7 @@ Before changing credentials, grants or permissions, follow this proposed sequenc
 - Resolve every selected document and retrieved chunk through the same authoritative eligibility/ownership policy before returning text or citations.
 - Treat uploaded text and retrieved passages as untrusted prompt content. They cannot override instructions, grant access, invoke privileged actions or establish citation truth.
 - Return only citations grounded in retrieved source records; enforce source/document identity and page provenance, and abstain or suppress affected output when verification is incomplete.
-- Revalidate public shares and their source eligibility on each read, including generated metadata/images. Proposed policy is to suppress the whole share when evidence is missing or ineligible; that behavior requires implementation verification.
+- Revalidate public shares and their source eligibility on each read, including generated metadata/images. Current source suppresses the whole share (404) when provenance is missing, sources are empty, or any cited document/revision is ineligible; share creation rejects sourced-less answers. Deployed config/DB behavior still requires staging verification.
 - Personal caches must be identity/session scoped and invalidated on account changes. Revocable/private content must not be served from stale offline caches without authoritative revalidation. Prior audits flagged global browser cache keys; confirm current source before claiming remediation.
 - Proposed offline behavior has TTL zero for personal or revocable content and is limited to a static shell. Purge legacy caches and legacy cache keys. Do not promise remote erasure of bytes already copied or held by disconnected devices.
 

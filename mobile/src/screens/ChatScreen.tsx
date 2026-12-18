@@ -215,7 +215,7 @@ export default function ChatScreen({
     const documentIds = mentionDoc
       ? [mentionDoc.id]
       : readyDocs.length > 1
-        ? readyDocs.map((d) => d.id)
+        ? readyDocs.slice(0, 20).map((d) => d.id)
         : []
 
     try {

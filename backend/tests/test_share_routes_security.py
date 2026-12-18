@@ -226,18 +226,100 @@ def test_owner_revocation_uses_slug_and_owner_predicate_then_public_link_is_gone
     assert client.get("/api/share/owner-share").status_code == 404
 
 
-def test_public_share_retrieval_remains_available_including_legacy_ownerless_share(setup):
+def test_public_share_without_persisted_answer_is_suppressed(setup):
     client, database = setup
     database.tables[shared_answers.TABLE].append({
         "slug": "legacy-public", "question": "Q", "answer": "A", "sources": [],
         "language": "ms", "created_at": "2026-10-30T12:00:00Z",
     })
     response = client.get("/api/share/legacy-public")
+    assert response.status_code == 404
+    assert "A" != response.text.strip()
+
+    database.tables[shared_answers.TABLE].append({
+        "slug": "missing-persisted", "user_id": "user_alice",
+        "question": "Deleted question", "answer": "Deleted answer", "sources": [],
+        "language": "ms", "created_at": "2026-10-30T12:00:00Z",
+    })
+    assert client.get("/api/share/missing-persisted").status_code == 404
+
+    ownerless = {
+        "slug": "legacy-ownerless", "question": "Q", "answer": "A", "sources": [],
+        "language": "ms", "created_at": "2026-10-30T12:00:00Z",
+    }
+    database.tables[shared_answers.TABLE].append(ownerless)
+    assert client.get("/api/share/legacy-ownerless").status_code == 404
+
+
+def test_public_share_with_persisted_answer_is_available(setup, monkeypatch):
+    client, database = setup
+    monkeypatch.setattr(share, "_eligible_share_sources", lambda sources: sources)
+    database.tables[shared_answers.TABLE].append({
+        "slug": "owned-public", "user_id": "user_alice",
+        "question": "When is the deadline?", "answer": "The deadline is 30 June.",
+        "sources": [], "language": "en", "created_at": "2026-10-30T12:00:00Z",
+    })
+    response = client.get("/api/share/owned-public")
     assert response.status_code == 200
-    assert response.json()["answer"] == "A"
+    assert response.json()["answer"] == "The deadline is 30 June."
     assert response.headers["cache-control"] == "no-store, private"
-    assert response.json()["sources"] == []
-    assert response.json()["evidence_linked"] is False
+    assert response.json()["sources"] == database.tables[shared_answers.CHAT_TABLE][0]["sources"]
+    assert response.json()["evidence_linked"] is True
+
+
+def test_public_share_with_empty_or_unprovenanced_sources_is_suppressed(setup, monkeypatch):
+    client, database = setup
+    database.tables[shared_answers.CHAT_TABLE].append({
+        "user_id": "user_alice", "session_id": "session-alice",
+        "question": "No citations?", "answer": "Answer text.",
+        "language": "en", "sources": [], "confidence": 0.5,
+        "created_at": "2026-10-30T12:00:00Z",
+    })
+    database.tables[shared_answers.TABLE].append({
+        "slug": "no-sources", "user_id": "user_alice",
+        "question": "No citations?", "answer": "Answer text.",
+        "sources": [], "language": "en", "created_at": "2026-10-30T12:00:00Z",
+    })
+    assert client.get("/api/share/no-sources").status_code == 404
+
+
+def test_create_share_rejects_persisted_answer_without_valid_sources(setup):
+    client, database = setup
+    database.tables[shared_answers.CHAT_TABLE].append({
+        "user_id": "user_alice", "session_id": "session-alice",
+        "question": "No citations?", "answer": "Answer text.",
+        "language": "en", "sources": [], "confidence": 0.5,
+        "created_at": "2026-10-30T12:00:00Z",
+    })
+    response = client.post(
+        "/api/share",
+        json={
+            "session_id": "session-alice",
+            "question": "No citations?",
+            "answer": "Answer text.",
+        },
+        headers=auth(),
+    )
+    assert response.status_code == 400
+    assert database.tables[shared_answers.TABLE] == []
+
+    database.tables[shared_answers.CHAT_TABLE].append({
+        "user_id": "user_alice", "session_id": "session-alice",
+        "question": "Missing provenance?", "answer": "Answer text.",
+        "language": "en", "sources": [{"text": "no id"}], "confidence": 0.5,
+        "created_at": "2026-10-30T12:00:00Z",
+    })
+    response = client.post(
+        "/api/share",
+        json={
+            "session_id": "session-alice",
+            "question": "Missing provenance?",
+            "answer": "Answer text.",
+        },
+        headers=auth(),
+    )
+    assert response.status_code == 400
+    assert database.tables[shared_answers.TABLE] == []
 
 
 def test_public_retrieval_ignores_legacy_caller_supplied_evidence_fields(setup, monkeypatch):
@@ -291,17 +373,19 @@ def test_share_has_no_modify_route(setup):
     assert database.tables[shared_answers.TABLE] == []
 
 
-def test_v1_public_share_read_preserves_no_store_and_public_link_behavior(setup):
+def test_v1_public_share_read_preserves_no_store_and_public_link_behavior(setup, monkeypatch):
     client, database = setup
+    monkeypatch.setattr(share, "_eligible_share_sources", lambda sources: sources)
     database.tables[shared_answers.TABLE].append({
-        "slug": "v1-public", "question": "Q", "answer": "A", "sources": [],
-        "language": "en", "created_at": "2026-10-30T12:00:00Z",
+        "slug": "v1-public", "user_id": "user_alice",
+        "question": "When is the deadline?", "answer": "The deadline is 30 June.",
+        "sources": [], "language": "en", "created_at": "2026-10-30T12:00:00Z",
     })
 
     response = client.get("/api/v1/public/shares/v1-public")
 
     assert response.status_code == 200
-    assert response.json()["answer"] == "A"
+    assert response.json()["answer"] == "The deadline is 30 June."
     assert response.headers["cache-control"] == "no-store, private"
 
 

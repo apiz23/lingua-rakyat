@@ -564,6 +564,128 @@ def test_admin_upload_removes_stored_file_if_document_insert_fails(app, monkeypa
     assert removed_paths[0].endswith("/manual.pdf")
 
 
+def test_source_update_requires_verify_permission_and_resets_verification(monkeypatch):
+    db = base_db()
+    monkeypatch.setattr(
+        authorization,
+        "resolve_permissions",
+        lambda actor: frozenset({"admin.sources.write"}),
+    )
+    with pytest.raises(admin_service.AdminPermissionDenied):
+        admin_service.update_source(db, ACTOR, "src-1", {"authority": "New Authority"})
+    assert db.tables["official_sources"][0]["verification_status"] == "verified"
+    assert db.tables["official_sources"][0].get("authority") is None
+
+    monkeypatch.setattr(
+        authorization,
+        "resolve_permissions",
+        lambda actor: frozenset({"admin.sources.write", "admin.sources.verify"}),
+    )
+    updated = admin_service.update_source(
+        db, ACTOR, "src-1", {"authority": "New Authority"}
+    )
+    assert updated["authority"] == "New Authority"
+    assert updated["verification_status"] == "unverified"
+    assert updated["verified_by"] is None
+    assert updated["verified_at"] is None
+    assert updated["last_verified_at"] is None
+    assert updated["usage_permitted"] is False
+    stored = db.tables["official_sources"][0]
+    assert stored["verification_status"] == "unverified"
+    assert stored["usage_permitted"] is False
+
+
+def test_source_update_permission_denial_maps_to_403(app, monkeypatch):
+    db = base_db()
+    _allow(monkeypatch, db, {"admin.sources.write"}, app)
+    with TestClient(app) as client:
+        denied = client.patch(
+            "/api/v1/admin/sources/src-1", json={"authority": "New Authority"}
+        )
+    assert denied.status_code == 403
+
+    _allow(monkeypatch, db, {"admin.sources.write", "admin.sources.verify"}, app)
+    with TestClient(app) as client:
+        allowed = client.patch(
+            "/api/v1/admin/sources/src-1", json={"authority": "New Authority"}
+        )
+    assert allowed.status_code == 200
+    assert allowed.json()["verification_status"] == "unverified"
+
+
+def test_metadata_update_on_approved_document_requires_publish(monkeypatch):
+    db = base_db(lr_documents=[approved_document()])
+    monkeypatch.setattr(
+        authorization,
+        "resolve_permissions",
+        lambda actor: frozenset({"admin.documents.write"}),
+    )
+    with pytest.raises(admin_service.AdminPermissionDenied):
+        admin_service.update_document_metadata(
+            db, ACTOR, "doc-1", {"expires_at": (NOW + timedelta(days=10)).isoformat()}
+        )
+    assert db.tables["lr_documents"][0]["expires_at"] is None
+
+    monkeypatch.setattr(
+        authorization,
+        "resolve_permissions",
+        lambda actor: frozenset({"admin.documents.write", "admin.publish"}),
+    )
+    result = admin_service.update_document_metadata(
+        db, ACTOR, "doc-1", {"expires_at": (NOW + timedelta(days=10)).isoformat()}
+    )
+    assert result["expires_at"] is not None
+
+
+def test_source_and_metadata_mutations_invalidate_catalogue_cache(monkeypatch):
+    db = base_db()
+    invalidations = []
+    monkeypatch.setattr(
+        admin_service.catalogue_cache,
+        "invalidate_documents",
+        lambda: invalidations.append(1),
+    )
+    monkeypatch.setattr(
+        authorization,
+        "resolve_permissions",
+        lambda actor: frozenset({"admin.sources.write", "admin.sources.verify"}),
+    )
+
+    admin_service.revoke_source(db, ACTOR, "src-1", reason="Superseded")
+    assert len(invalidations) == 1
+
+    admin_service.update_document_metadata(db, ACTOR, "doc-1", {"name": "Renamed.pdf"})
+    assert len(invalidations) == 2
+
+    created_db = base_db(official_sources=[])
+    admin_service.create_source(
+        created_db,
+        ACTOR,
+        {
+            "source_id": "src-new",
+            "issuing_organization": "Ministry",
+            "source_type": "official_gov",
+        },
+    )
+    assert len(invalidations) == 3
+
+    admin_service.verify_source(
+        created_db,
+        ACTOR,
+        "src-new",
+        evidence="Checked portal",
+        freshness_days=30,
+        usage_rights="public-info",
+        usage_permitted=True,
+    )
+    assert len(invalidations) == 4
+
+    admin_service.update_source(
+        created_db, ACTOR, "src-new", {"authority": "Ministry HQ"}
+    )
+    assert len(invalidations) == 5
+
+
 def test_source_revoke_requires_reason_and_denies_use():
     db = base_db()
     with pytest.raises(admin_service.AdminValidationError):

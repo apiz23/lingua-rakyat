@@ -54,14 +54,38 @@ def _cache_account_email(subject: str, email: Optional[str]) -> None:
         _email_cache[subject] = (time.monotonic(), email)
 
 
-def _authorized_parties() -> frozenset[str]:
-    """Allowed Clerk ``azp`` origins, configured per deployment."""
+# Documented production and local-development browser origins. Used as a
+# safe default when CLERK_AUTHORIZED_PARTIES is not configured so a token
+# minted for some unrelated site is still rejected instead of silently
+# accepted. Deployments can override/extend this with the env var.
+DEFAULT_AUTHORIZED_PARTIES = frozenset(
+    {
+        "http://localhost:3000",
+        "http://localhost:3001",
+        "http://127.0.0.1:3000",
+        "http://127.0.0.1:3001",
+        "https://lingua-rakyat.my",
+        "https://www.lingua-rakyat.my",
+        "https://lingua-rakyat.vercel.app",
+        "https://www.lingua-rakyat.vercel.app",
+    }
+)
+
+
+def _configured_authorized_parties() -> frozenset[str]:
+    """Allowed Clerk ``azp`` origins explicitly configured per deployment."""
     raw = os.getenv("CLERK_AUTHORIZED_PARTIES", "")
     return frozenset(
         party.strip().rstrip("/")
         for party in raw.split(",")
         if party.strip()
     )
+
+
+def _authorized_parties() -> frozenset[str]:
+    """Allowed Clerk ``azp`` origins, falling back to documented origins."""
+    configured = _configured_authorized_parties()
+    return configured or DEFAULT_AUTHORIZED_PARTIES
 
 
 def verified_account_email(subject: str) -> Optional[str]:
@@ -159,26 +183,36 @@ def verify_clerk_claims(token: str) -> dict:
         # device that minted the request and this server (Clerk's own
         # SDKs tolerate the same drift).
         leeway=60,
-        # Clerk session tokens carry `azp`, not `aud`.
-        options={"verify_aud": False},
+        # Clerk session tokens carry `azp`, not `aud`. Essential claims are
+        # mandatory: a signed token without an expiry must never be accepted.
+        options={
+            "verify_aud": False,
+            "require": ["exp", "iss", "sub"],
+        },
     )
-    allowed_parties = _authorized_parties()
-    if allowed_parties:
-        authorized_party = claims.get("azp")
-        if (
-            not isinstance(authorized_party, str)
-            or authorized_party.strip().rstrip("/") not in allowed_parties
-        ):
+    configured_parties = _configured_authorized_parties()
+    allowed_parties = configured_parties or DEFAULT_AUTHORIZED_PARTIES
+    authorized_party = claims.get("azp")
+    if isinstance(authorized_party, str) and authorized_party.strip():
+        if authorized_party.strip().rstrip("/") not in allowed_parties:
             raise jwt.InvalidTokenError("Token was issued for an unauthorized party")
-    sub = claims.get("sub", "")
-    if not sub:
+    elif configured_parties:
+        # Explicitly configured deployments must present an authorized party.
+        raise jwt.InvalidTokenError("Token was issued for an unauthorized party")
+    else:
+        # When the env var is unset we still enforce the documented default
+        # audience for tokens that carry `azp`; tokens without `azp` (native
+        # mobile clients, local test tokens) remain accepted.
+        logger.debug("[Auth] Token has no azp claim; default party list not enforced")
+    sub = claims.get("sub")
+    if not isinstance(sub, str) or not sub.strip():
         raise jwt.InvalidTokenError("Token has no sub claim")
     return claims
 
 
 def verify_clerk_token(token: str) -> str:
     """Return the Clerk user id (sub). Raises jwt exceptions when invalid."""
-    return str(verify_clerk_claims(token)["sub"])
+    return str(verify_clerk_claims(token)["sub"]).strip()
 
 
 def parse_bearer_token(auth_header: Optional[str]) -> Optional[str]:

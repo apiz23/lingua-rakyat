@@ -19,13 +19,17 @@ in the hackathon assessment by providing:
   - Per-language breakdown
 """
 
+import asyncio
 import logging
 import os
+from collections import deque
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
+from utils import auth as _auth
+from utils import eligibility
 from utils.authorization import (
     Actor,
     EVALUATION_READ,
@@ -35,9 +39,19 @@ from utils.authorization import (
 
 from utils.evaluation import Evaluator, BUILT_IN_TEST_CASES, rouge_n, rouge_l, bleu_score, flesch_kincaid_grade, get_test_cases_for_document, detect_document_category
 from utils.data_augmentation import QueryAugmenter, generate_data_quality_report, simplify_jargon
-from utils.rag_pipeline import answer_question, GROQ_MODEL_FAST, _get_augmenter, _compute_semantic_similarity
+from utils.rag_pipeline import (
+    answer_question,
+    GROQ_MODEL_FAST,
+    _get_augmenter,
+    _compute_semantic_similarity,
+    revision_namespace,
+)
 
 router = APIRouter()
+
+
+def get_supabase(*args, **kwargs):
+    return _auth.get_supabase(*args, **kwargs)
 
 
 def _require_eval_read():
@@ -50,13 +64,11 @@ logger = logging.getLogger("eval_router")
 
 
 def _persist_eval_record(record: dict) -> None:
-    from utils.auth import get_supabase
     table = os.getenv("EVAL_TABLE", "lr_eval_records")
     get_supabase(admin=True).table(table).insert(record).execute()
 
 
 def _load_eval_records() -> list[dict]:
-    from utils.auth import get_supabase
     table = os.getenv("EVAL_TABLE", "lr_eval_records")
     response = (
         get_supabase(admin=True)
@@ -67,6 +79,54 @@ def _load_eval_records() -> list[dict]:
         .execute()
     )
     return response.data or []
+
+
+CASE_ERROR_DETAIL = "Case evaluation failed"
+
+
+def _authorize_eval_document(actor: Actor, document_id: str) -> tuple[str, dict[str, Optional[int]]]:
+    """Authorize evaluation access and resolve the current revision namespace."""
+    if not isinstance(document_id, str) or not document_id.strip():
+        raise HTTPException(status_code=400, detail="document_id is required")
+    document_id = document_id.strip()
+    try:
+        rows, snapshot = eligibility.load_documents_for_authorization(
+            get_supabase(admin=True), [document_id]
+        )
+        allowed = eligibility.authorize_document_rows(
+            actor, rows, snapshot, requested_ids=[document_id]
+        )
+    except HTTPException:
+        raise
+    except eligibility.EligibilityUnavailable as exc:
+        logger.error("[Eval] Document eligibility unavailable (%s)", type(exc).__name__)
+        raise HTTPException(
+            status_code=503, detail="Document service is temporarily unavailable."
+        ) from exc
+    except Exception as exc:
+        logger.error("[Eval] Document authorization failed (%s)", type(exc).__name__)
+        raise HTTPException(
+            status_code=503, detail="Document service is temporarily unavailable."
+        ) from exc
+
+    row = allowed.get(document_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Document not found")
+
+    current = eligibility.revision_number(row)
+    revision_records = snapshot.revisions_by_document.get(document_id, ())
+    revision_record = next(
+        (
+            revision
+            for revision in revision_records
+            if revision.get("revision") == current
+            and not revision.get("revoked_at")
+        ),
+        None,
+    )
+    if revision_record is not None and current is not None:
+        return revision_namespace(document_id, current), {document_id: int(current)}
+    return document_id, {document_id: None}
 
 
 
@@ -170,9 +230,12 @@ async def run_test_suite(req: TestSuiteRequest, _actor: Actor = _require_eval_re
         POST /api/eval/run-test-suite
         { "document_id": "abc-123-..." }
     """
-    if not req.document_id:
+    if not req.document_id or not req.document_id.strip():
         raise HTTPException(status_code=400, detail="document_id is required")
 
+    namespace, allowed_revisions = await asyncio.to_thread(
+        _authorize_eval_document, _actor, req.document_id
+    )
 
     test_cases, detected_category = get_test_cases_for_document(req.doc_name, req.document_id)
 
@@ -198,10 +261,13 @@ async def run_test_suite(req: TestSuiteRequest, _actor: Actor = _require_eval_re
 
     for i, case in enumerate(test_cases):
         try:
-            rag_result = answer_question(
+            rag_result = await asyncio.to_thread(
+                answer_question,
                 question=case["question"],
                 document_id=req.document_id,
                 model_override=req.model_override or GROQ_MODEL_FAST,
+                namespaces=[namespace],
+                allowed_revisions=allowed_revisions,
             )
             answer = rag_result["answer"]
             gt     = case["ground_truth"]
@@ -211,9 +277,10 @@ async def run_test_suite(req: TestSuiteRequest, _actor: Actor = _require_eval_re
             rl = rouge_l(answer, gt)
             bl = bleu_score(answer, gt)
             fk = flesch_kincaid_grade(answer)
-            sem_sim = _compute_semantic_similarity(answer, gt)
+            sem_sim = await asyncio.to_thread(_compute_semantic_similarity, answer, gt)
 
-            record = _evaluator.record(
+            await asyncio.to_thread(
+                _evaluator.record,
                 question=case["question"],
                 answer=answer,
                 ground_truth=gt,
@@ -246,14 +313,11 @@ async def run_test_suite(req: TestSuiteRequest, _actor: Actor = _require_eval_re
             )
 
         except Exception as e:
-            logger.error("[TestSuite] Case %d failed: %s", i, e)
-            errors.append({"case_index": i, "question": case["question"], "error": str(e)})
+            logger.error("[TestSuite] Case %d failed (%s)", i, type(e).__name__)
+            errors.append({"case_index": i, "question": case["question"], "error": CASE_ERROR_DETAIL})
 
     if not results:
-        raise HTTPException(
-            status_code=500,
-            detail=f"All test cases failed. Errors: {errors}"
-        )
+        raise HTTPException(status_code=500, detail="All test cases failed.")
 
 
     n = len(results)
@@ -328,7 +392,11 @@ async def eval_health(_actor: Actor = _require_eval_read()):
 
 
 
-_data_quality_log: list[dict] = []
+try:
+    DATA_QUALITY_LOG_MAX = max(1, int(os.getenv("EVAL_DATA_QUALITY_LOG_MAX", "200")))
+except ValueError:
+    DATA_QUALITY_LOG_MAX = 200
+_data_quality_log: deque[dict] = deque(maxlen=DATA_QUALITY_LOG_MAX)
 
 
 def log_data_quality(metrics: dict) -> None:
@@ -348,7 +416,7 @@ async def get_data_quality(_actor: Actor = _require_eval_read()):
       - Overall data quality score (%)
     """
     from utils.data_augmentation import generate_data_quality_report
-    return generate_data_quality_report(_data_quality_log)
+    return generate_data_quality_report(list(_data_quality_log))
 
 
 class AugmentRequest(BaseModel):
@@ -448,10 +516,12 @@ async def run_test_suite_stream(req: TestSuiteRequest, _actor: Actor = _require_
 
     Frontend connects with EventSource / fetch + ReadableStream.
     """
-    if not req.document_id:
-        from fastapi import HTTPException
+    if not req.document_id or not req.document_id.strip():
         raise HTTPException(status_code=400, detail="document_id is required")
 
+    namespace, allowed_revisions = await asyncio.to_thread(
+        _authorize_eval_document, _actor, req.document_id
+    )
 
     test_cases, detected_category = get_test_cases_for_document(req.doc_name, req.document_id)
     total = len(test_cases)
@@ -480,10 +550,13 @@ async def run_test_suite_stream(req: TestSuiteRequest, _actor: Actor = _require_
 
         for i, case in enumerate(test_cases):
             try:
-                rag_result = answer_question(
+                rag_result = await asyncio.to_thread(
+                    answer_question,
                     question=case["question"],
                     document_id=req.document_id,
                     model_override=req.model_override or GROQ_MODEL_FAST,
+                    namespaces=[namespace],
+                    allowed_revisions=allowed_revisions,
                 )
                 answer = rag_result["answer"]
                 gt     = case["ground_truth"]
@@ -493,9 +566,10 @@ async def run_test_suite_stream(req: TestSuiteRequest, _actor: Actor = _require_
                 rl = rouge_l(answer, gt)
                 bl = bleu_score(answer, gt)
                 fk = flesch_kincaid_grade(answer)
-                sem_sim = _compute_semantic_similarity(answer, gt)
+                sem_sim = await asyncio.to_thread(_compute_semantic_similarity, answer, gt)
 
-                _evaluator.record(
+                await asyncio.to_thread(
+                    _evaluator.record,
                     question=case["question"],
                     answer=answer,
                     ground_truth=gt,
@@ -534,12 +608,13 @@ async def run_test_suite_stream(req: TestSuiteRequest, _actor: Actor = _require_
                 yield f"data: {payload}\n\n"
 
             except Exception as e:
-                errors.append({"case_index": i, "question": case["question"], "error": str(e)})
+                logger.error("[TestSuite] Stream case %d failed (%s)", i, type(e).__name__)
+                errors.append({"case_index": i, "question": case["question"], "error": CASE_ERROR_DETAIL})
                 payload = _json.dumps({
                     "type":  "error",
                     "index": i,
                     "total": total,
-                    "error": str(e),
+                    "error": CASE_ERROR_DETAIL,
                 })
                 yield f"data: {payload}\n\n"
 

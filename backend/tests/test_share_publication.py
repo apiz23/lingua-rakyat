@@ -58,7 +58,11 @@ def test_sources_without_provenance_are_dropped(monkeypatch):
         lambda _client, _ids: ({}, _snapshot()),
     )
 
-    assert share._eligible_share_sources([{"text": "no document id"}]) == []
+    assert share._eligible_share_sources([{"text": "no document id"}]) is None
+    assert share._eligible_share_sources([]) is None
+    assert share._eligible_share_sources(
+        [{"document_id": "doc-1", "text": "ok"}, {"text": "missing id"}]
+    ) is None
 
 
 def test_eligible_citations_are_returned(monkeypatch):

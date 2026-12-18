@@ -12,7 +12,6 @@ import { getVerificationLifecycleState } from "@/lib/chat-stream"
 import { createIdentityLifecycle } from "@/lib/identity-lifecycle"
 import { useLanguage } from "@/components/language-provider"
 import AgentAvatar from "@/components/smoothui/agent-avatar"
-import { StreamingText } from "@/components/elements/ai-elements/chat/streaming-text"
 import { ChatMarkdown } from "./chat-markdown"
 import { VoiceSpeaker } from "./voice-speaker"
 import { useTTS } from "@/hooks/useTTS"
@@ -295,7 +294,6 @@ export const AIMessageCard = React.memo(function AIMessageCard({
     code: message.language.toUpperCase(),
   }
 
-  const [isStreamed, setIsStreamed] = React.useState(message.cached)
   const [feedback, setFeedback] = React.useState<"up" | "down" | null>(() => {
     if (typeof window === "undefined") return null
     const stored = window.localStorage.getItem(`lr-feedback:${message.id}`)
@@ -421,15 +419,6 @@ export const AIMessageCard = React.memo(function AIMessageCard({
     play(message.answer, message.language)
   }, [message.isStreaming, isLatest, autoSpeak, play])
 
-  React.useEffect(() => {
-    if (message.cached) {
-      setIsStreamed(true)
-      return
-    }
-    if (!isLatest) return
-    setIsStreamed(false)
-  }, [isLatest, message.cached, message.timestamp])
-
   const verificationState = (() => {
     const copy = CHAT_COPY[language]
     const state = getVerificationLifecycleState({
@@ -531,11 +520,18 @@ export const AIMessageCard = React.memo(function AIMessageCard({
             </div>
 
             {message.isStreaming ? (
-              <div className="text-sm leading-relaxed break-words whitespace-pre-wrap text-foreground/80">
+              <div
+                className="min-w-0 text-sm leading-relaxed break-words text-foreground"
+                aria-busy="true"
+              >
                 {message.answer ? (
                   <>
-                    {message.answer}
-                    <span className="ml-0.5 inline-block h-4 w-px animate-pulse bg-current align-middle" />
+                    <ChatMarkdown content={message.answer} />
+                    <span
+                      aria-hidden="true"
+                      data-streaming-cursor="true"
+                      className="ml-0.5 inline-block h-4 w-px animate-pulse bg-primary align-middle"
+                    />
                   </>
                 ) : (
                   <span className="inline-flex items-center gap-1 text-muted-foreground">
@@ -544,18 +540,6 @@ export const AIMessageCard = React.memo(function AIMessageCard({
                     <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-current [animation-delay:300ms]" />
                   </span>
                 )}
-              </div>
-            ) : isLatest &&
-              !message.cached &&
-              !isStreamed &&
-              message.isStreaming === undefined ? (
-              <div className="prose prose-sm dark:prose-invert max-w-none text-sm leading-relaxed text-foreground/80">
-                <StreamingText
-                  text={message.answer}
-                  speed={12}
-                  showCursor
-                  onComplete={() => setIsStreamed(true)}
-                />
               </div>
             ) : (
               <ChatMarkdown content={message.answer} />

@@ -70,6 +70,39 @@ def test_valid_token_produces_citizen_actor(monkeypatch):
     assert actor.subject == "user_abc"
 
 
+def test_get_actor_without_clerk_secret_and_email_still_signs_in(monkeypatch):
+    monkeypatch.delenv("CLERK_SECRET_KEY", raising=False)
+    monkeypatch.setattr("utils.auth.verified_account_email", lambda subject: None)
+    install_fake_jwks(monkeypatch, PUBLIC_KEY)
+    token = mint_token(PRIVATE_KEY, sub="user_no_email")
+    actor = get_actor(FakeRequest(f"Bearer {token}"))
+    assert actor.kind is ActorKind.CITIZEN
+    assert actor.subject == "user_no_email"
+    assert actor.email is None
+
+
+def test_get_actor_without_secret_and_real_email_lookup_does_not_503(monkeypatch):
+    monkeypatch.delenv("CLERK_SECRET_KEY", raising=False)
+    import utils.auth as auth
+
+    install_fake_jwks(monkeypatch, PUBLIC_KEY)
+
+    def unavailable(_subject):
+        raise RuntimeError("CLERK_SECRET_KEY is required for account email lookup")
+
+    monkeypatch.setattr(auth, "verified_account_email", unavailable)
+    token = mint_token(PRIVATE_KEY, sub="user_no_email_2")
+    actor = get_actor(FakeRequest(f"Bearer {token}"))
+    assert actor.kind is ActorKind.CITIZEN
+    assert actor.subject == "user_no_email_2"
+    assert actor.email is None
+
+    dependency = require_permission(authz.DOCUMENTS_MANAGE)
+    with pytest.raises(HTTPException) as exc:
+        dependency(actor)
+    assert exc.value.status_code == 403
+
+
 def test_require_authenticated_rejects_anonymous():
     with pytest.raises(HTTPException) as exc:
         require_authenticated(ANONYMOUS)
